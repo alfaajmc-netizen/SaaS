@@ -1,0 +1,52 @@
+import Link from 'next/link'
+import { ArrowUpRight, Clock3, MapPin, Scissors, ShoppingBag, Stethoscope, Store, UtensilsCrossed } from 'lucide-react'
+import { N, kz } from '../lib/niches'
+
+const categoryIcons = {
+  barbearia: Scissors,
+  clinica: Stethoscope,
+  hamburgueria: UtensilsCrossed,
+}
+
+export default function MarketplaceVendorCard({ vendor }) {
+  const category = N[vendor.type]
+  const Icon = categoryIcons[vendor.type] || Store
+  const isShop = vendor.type === 'hamburgueria'
+  const services = vendor.services || []
+
+  return (
+    <article className="vendor-card" style={{ '--vendor-accent': category?.color || '#446451' }}>
+      <div className="vendor-card-top">
+        <span className="vendor-icon"><Icon aria-hidden="true" /></span>
+        <span className="vendor-category">{isShop ? 'E-commerce' : category?.name || 'Negócio local'}</span>
+      </div>
+      <h3>{vendor.name}</h3>
+      <div className="vendor-meta">
+        {vendor.city && <span><MapPin aria-hidden="true" />{vendor.city}</span>}
+        {vendor.hours && <span><Clock3 aria-hidden="true" />{vendor.hours}</span>}
+      </div>
+      <div className="vendor-listing-heading">
+        <span>{isShop ? 'Produtos' : 'Serviços'}</span>
+        <span>{services.length}</span>
+      </div>
+      {services.length ? (
+        <ul className="vendor-listings">
+          {services.slice(0, 3).map(service => (
+            <li key={service.id}>
+              <span className="vendor-listing-name">{service.name}</span>
+              <span className="vendor-listing-price">{kz(service.price)}</span>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p className="vendor-no-listings">Este vendedor ainda não publicou itens.</p>
+      )}
+      {services.length > 3 && <p className="vendor-more">+ {services.length - 3} itens no catálogo</p>}
+      <Link className="vendor-open" href={`/b/${vendor.slug}`}>
+        {isShop ? <ShoppingBag aria-hidden="true" /> : <Store aria-hidden="true" />}
+        {isShop ? 'Ver produtos e pedir' : 'Ver serviços e marcar'}
+        <ArrowUpRight aria-hidden="true" />
+      </Link>
+    </article>
+  )
+}
