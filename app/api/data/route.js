@@ -1,8 +1,9 @@
 import { and, asc, desc, eq, inArray } from 'drizzle-orm'
-import { createClient } from '@supabase/supabase-js'
 import { NextResponse } from 'next/server'
+import { auth, isTrustedRequestOrigin } from '@/lib/auth'
 import { db } from '@/lib/db'
-import { admins, bookings, businesses, plans, services } from '@/lib/db/schema'
+import { admins, bookings, businesses, businessSubscriptions, invoices, plans, services } from '@/lib/db/schema'
+import { syncStripeSubscription } from '@/lib/billing'
 import { N } from '@/lib/niches'
 import { getStripe } from '@/lib/stripe'
 
@@ -17,39 +18,21 @@ const validDate = value => {
   return Number.isNaN(date.getTime()) ? null : date
 }
 
-function supabaseForToken(token) {
-  const url = process.env.SUPABASE_URL || process.env.NEXT_PUBLIC_SUPABASE_URL
-  const key = process.env.SUPABASE_ANON_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY
-  if (!url || !key) return null
-  return createClient(url, key, {
-    auth: { persistSession: false, autoRefreshToken: false },
-    global: { headers: { Authorization: `Bearer ${token}` } },
-  })
-}
-
 async function currentUser(request) {
-  const authorization = request.headers.get('authorization') || ''
-  const token = authorization.startsWith('Bearer ') ? authorization.slice(7) : ''
-  if (!token) return null
-  const client = supabaseForToken(token)
-  if (!client) return null
-  const { data, error } = await client.auth.getUser(token)
-  return error || !data.user ? null : { user: data.user, client }
+  const session = await auth.api.getSession({ headers: request.headers })
+  return session?.user ? { user: session.user } : null
 }
 
 async function requireAdmin(request) {
-  const auth = await currentUser(request)
-  if (!auth?.user.email) return null
-  const email = auth.user.email.toLowerCase()
+  const session = await currentUser(request)
+  if (!session?.user.email) return null
+  const email = session.user.email.toLowerCase()
   const [neonAdmin] = await db.select({ email: admins.email }).from(admins).where(eq(admins.email, email)).limit(1)
-  if (neonAdmin) return auth
-  const { data, error } = await auth.client.rpc('is_admin')
-  return !error && data === true ? auth : null
+  return neonAdmin ? session : null
 }
 
 function sameOrigin(request) {
-  const origin = request.headers.get('origin')
-  return !origin || origin === new URL(request.url).origin
+  return isTrustedRequestOrigin(request.headers.get('origin'), new URL(request.url).origin)
 }
 
 async function businessForOwner(ownerId) {
@@ -65,6 +48,25 @@ export async function GET(request) {
     if (resource === 'plans') {
       const data = await db.select().from(plans).where(eq(plans.active, true)).orderBy(asc(plans.price))
       return response({ plans: data })
+    }
+
+    if (resource === 'plan-session') {
+      const authenticated = await currentUser(request)
+      if (!authenticated) return response({ error: 'Sessão expirada. Entre novamente.' }, 401)
+      const sessionId = text(searchParams.get('session_id'), 255)
+      if (!sessionId.startsWith('cs_')) return response({ error: 'Sessão de pagamento inválida.' }, 400)
+      const checkoutSession = await getStripe().checkout.sessions.retrieve(sessionId)
+      const metadata = checkoutSession.metadata || {}
+      const business = await businessForOwner(authenticated.user.id)
+      if (checkoutSession.status !== 'complete' || checkoutSession.mode !== 'subscription' || !business || metadata.userId !== authenticated.user.id || metadata.businessId !== business.id || checkoutSession.client_reference_id !== business.id) {
+        return response({ paid: false }, 202)
+      }
+      const subscriptionId = typeof checkoutSession.subscription === 'string' ? checkoutSession.subscription : checkoutSession.subscription?.id
+      if (!subscriptionId) return response({ paid: false }, 202)
+      const subscription = await getStripe().subscriptions.retrieve(subscriptionId)
+      const synced = await syncStripeSubscription(subscription)
+      const paid = Boolean(synced && ['active', 'trialing', 'past_due'].includes(synced.status))
+      return response({ paid, planName: synced?.planName }, paid ? 200 : 202)
     }
 
     if (resource === 'checkout-session') {
@@ -87,16 +89,31 @@ export async function GET(request) {
       return response({ business, services: data })
     }
 
+    if (resource === 'invoices') {
+      const authenticated = await currentUser(request)
+      if (!authenticated) return response({ error: 'Sessão expirada. Entre novamente.' }, 401)
+      const business = await businessForOwner(authenticated.user.id)
+      if (!business) return response({ invoices: [] })
+      const invoiceRows = await db.select().from(invoices)
+        .where(and(eq(invoices.userId, authenticated.user.id), eq(invoices.business_id, business.id)))
+        .orderBy(desc(invoices.created_at))
+      return response({ invoices: invoiceRows, business })
+    }
+
     if (resource === 'dashboard') {
       const auth = await currentUser(request)
       if (!auth) return response({ error: 'Sessão expirada. Entre novamente.' }, 401)
       const business = await businessForOwner(auth.user.id)
-      if (!business) return response({ business: null, bookings: [], services: [] })
-      const [bookingRows, serviceRows] = await Promise.all([
+      if (!business) return response({ business: null, bookings: [], services: [], plans: [], subscription: null })
+      const [bookingRows, serviceRows, planRows, subscriptionRows] = await Promise.all([
         db.select().from(bookings).where(eq(bookings.business_id, business.id)).orderBy(desc(bookings.scheduled_at)),
         db.select().from(services).where(eq(services.business_id, business.id)).orderBy(asc(services.name)),
+        db.select().from(plans).where(eq(plans.active, true)).orderBy(asc(plans.price)),
+        db.select().from(businessSubscriptions)
+          .where(and(eq(businessSubscriptions.userId, auth.user.id), eq(businessSubscriptions.business_id, business.id)))
+          .orderBy(desc(businessSubscriptions.created_at)).limit(1),
       ])
-      return response({ business, bookings: bookingRows, services: serviceRows })
+      return response({ business, bookings: bookingRows, services: serviceRows, plans: planRows, subscription: subscriptionRows[0] || null })
     }
 
     if (resource === 'admin') {
@@ -261,6 +278,138 @@ export async function POST(request) {
     const business = await businessForOwner(auth.user.id)
     if (!business) return response({ error: 'Negócio não encontrado.' }, 404)
 
+    if (action === 'plan-checkout') {
+      const planId = text(body.planId, 40)
+      const requestId = text(body.requestId, 100)
+      if (!validUuid(planId) || !/^[-a-zA-Z0-9]{16,100}$/.test(requestId)) return response({ error: 'Plano ou pedido inválido.' }, 400)
+      const [plan] = await db.select().from(plans)
+        .where(and(eq(plans.id, planId), eq(plans.active, true))).limit(1)
+      if (!plan) return response({ error: 'Este plano não está disponível.' }, 404)
+
+      const [existingSubscription] = await db.select().from(businessSubscriptions)
+        .where(and(
+          eq(businessSubscriptions.userId, auth.user.id),
+          eq(businessSubscriptions.business_id, business.id),
+          inArray(businessSubscriptions.status, ['active', 'trialing', 'past_due', 'incomplete']),
+        )).limit(1)
+      if (existingSubscription) return response({ error: 'Já existe uma assinatura ativa. Use “Gerir assinatura” para atualizar o plano ou cancelar a renovação.' }, 409)
+
+      const amount = Number(plan.price)
+      if (!Number.isFinite(amount) || amount < 0 || !Number.isSafeInteger(Math.round(amount * 100))) return response({ error: 'O preço deste plano é inválido.' }, 400)
+      if (amount === 0) {
+        await db.update(businesses).set({ plan_id: plan.id })
+          .where(and(eq(businesses.id, business.id), eq(businesses.owner, auth.user.id)))
+        return response({ ok: true, planName: plan.name })
+      }
+
+      const previousSubscription = await db.select({ id: businessSubscriptions.id }).from(businessSubscriptions)
+        .where(and(
+          eq(businessSubscriptions.userId, auth.user.id),
+          eq(businessSubscriptions.business_id, business.id),
+        )).limit(1)
+      const origin = request.headers.get('origin') || new URL(request.url).origin
+      const session = await getStripe().checkout.sessions.create({
+        ui_mode: 'hosted_page',
+        mode: 'subscription',
+        client_reference_id: business.id,
+        customer_email: auth.user.email,
+        line_items: [{
+          price_data: {
+            currency: 'aoa',
+            product_data: { name: `UniBook ${plan.name}`, description: `Plano mensal para ${business.name}` },
+            unit_amount: Math.round(amount * 100),
+            recurring: { interval: 'month' },
+          },
+          quantity: 1,
+        }],
+        metadata: { userId: auth.user.id, businessId: business.id, planId: plan.id },
+        subscription_data: {
+          metadata: { userId: auth.user.id, businessId: business.id, planId: plan.id },
+          ...(!previousSubscription.length && plan.trial_days > 0 ? { trial_period_days: plan.trial_days } : {}),
+        },
+        success_url: `${origin}/dashboard?billing=success&plan_session={CHECKOUT_SESSION_ID}`,
+        cancel_url: `${origin}/dashboard?billing=cancelled`,
+      }, { idempotencyKey: `premium-${business.id}-${plan.id}-${requestId}` })
+      if (!session.url) return response({ error: 'O Stripe não devolveu um endereço seguro para pagamento.' }, 502)
+      return response({ url: session.url }, 201)
+    }
+
+    if (action === 'billing-portal') {
+      const [subscription] = await db.select().from(businessSubscriptions)
+        .where(and(
+          eq(businessSubscriptions.userId, auth.user.id),
+          eq(businessSubscriptions.business_id, business.id),
+          inArray(businessSubscriptions.status, ['active', 'trialing', 'past_due']),
+        )).orderBy(desc(businessSubscriptions.created_at)).limit(1)
+      if (!subscription?.stripe_customer_id) return response({ error: 'Ainda não existe uma assinatura para gerir.' }, 404)
+      const origin = request.headers.get('origin') || new URL(request.url).origin
+      const portal = await getStripe().billingPortal.sessions.create({
+        customer: subscription.stripe_customer_id,
+        return_url: `${origin}/dashboard?tab=plan`,
+      })
+      return response({ url: portal.url })
+    }
+
+    if (action === 'invoice-create') {
+      const sourceBookingId = validUuid(body.bookingId) ? body.bookingId : null
+      const customerName = text(body.customerName, 100)
+      const customerEmail = text(body.customerEmail, 254).toLowerCase()
+      const customerPhone = text(body.customerPhone, 40)
+      const dueAt = body.dueAt ? validDate(body.dueAt) : null
+      const notes = text(body.notes, 1000)
+      if (body.dueAt && !dueAt) return response({ error: 'A data de vencimento é inválida.' }, 400)
+      if (customerEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(customerEmail)) return response({ error: 'O email do cliente é inválido.' }, 400)
+
+      let lineItems
+      let resolvedCustomer = { name: customerName, email: customerEmail || null, phone: customerPhone || null }
+      if (sourceBookingId) {
+        const [sourceBooking] = await db.select().from(bookings)
+          .where(and(eq(bookings.id, sourceBookingId), eq(bookings.business_id, business.id))).limit(1)
+        if (!sourceBooking) return response({ error: 'Marcação ou pedido não encontrado.' }, 404)
+        const [existingInvoice] = await db.select({ id: invoices.id }).from(invoices)
+          .where(and(eq(invoices.business_id, business.id), eq(invoices.source_booking_id, sourceBooking.id))).limit(1)
+        if (existingInvoice) return response({ error: 'Já existe uma fatura para esta marcação ou pedido.' }, 409)
+        resolvedCustomer = { name: sourceBooking.customer, email: customerEmail || null, phone: sourceBooking.phone || null }
+        lineItems = [{ description: text(sourceBooking.service, 200) || 'Serviço', quantity: 1, unitPrice: Number(sourceBooking.price) }]
+      } else {
+        const submittedItems = Array.isArray(body.items) ? body.items : []
+        if (!customerName || !submittedItems.length || submittedItems.length > 20) return response({ error: 'Informe o cliente e pelo menos um item.' }, 400)
+        lineItems = submittedItems.map(item => ({
+          description: text(item.description, 200),
+          quantity: Number(item.quantity),
+          unitPrice: Number(item.unitPrice),
+        }))
+        if (lineItems.some(item => !item.description || !Number.isInteger(item.quantity) || item.quantity < 1 || item.quantity > 100 || !Number.isFinite(item.unitPrice) || item.unitPrice < 0)) {
+          return response({ error: 'Revise a descrição, quantidade e preço dos itens.' }, 400)
+        }
+        if (lineItems.reduce((sum, item) => sum + item.quantity, 0) > 200) return response({ error: 'A fatura excede o limite de itens.' }, 400)
+      }
+
+      const total = Math.round(lineItems.reduce((sum, item) => sum + item.quantity * item.unitPrice, 0) * 100) / 100
+      if (!resolvedCustomer.name || !Number.isSafeInteger(Math.round(total * 100)) || total <= 0 || total > 1_000_000_000) {
+        return response({ error: 'O cliente e um valor total válido são obrigatórios.' }, 400)
+      }
+      const invoiceNumber = `UB-${new Date().toISOString().slice(0, 10).replaceAll('-', '')}-${crypto.randomUUID().slice(0, 8).toUpperCase()}`
+      const [created] = await db.insert(invoices).values({
+        userId: auth.user.id,
+        business_id: business.id,
+        source_booking_id: sourceBookingId,
+        invoice_number: invoiceNumber,
+        customer_name: resolvedCustomer.name,
+        customer_email: resolvedCustomer.email,
+        customer_phone: resolvedCustomer.phone,
+        items: lineItems.map(item => ({ ...item, total: Math.round(item.quantity * item.unitPrice * 100) / 100 })),
+        subtotal: String(total),
+        total: String(total),
+        currency: 'AOA',
+        status: 'issued',
+        due_at: dueAt,
+        notes: notes || null,
+      }).onConflictDoNothing().returning()
+      if (!created) return response({ error: 'Esta fatura já foi criada.' }, 409)
+      return response({ invoice: created }, 201)
+    }
+
     if (action === 'owner-booking') {
       const customer = text(body.customer, 100)
       const serviceId = text(body.serviceId, 40)
@@ -313,6 +462,19 @@ export async function PATCH(request) {
 
     const business = await businessForOwner(auth.user.id)
     if (!business) return response({ error: 'Negócio não encontrado.' }, 404)
+
+    if (action === 'invoice-paid') {
+      if (!validUuid(body.id)) return response({ error: 'Fatura inválida.' }, 400)
+      const [updated] = await db.update(invoices).set({ status: 'paid', paid_at: new Date() })
+        .where(and(
+          eq(invoices.id, body.id),
+          eq(invoices.userId, auth.user.id),
+          eq(invoices.business_id, business.id),
+          eq(invoices.status, 'issued'),
+        )).returning({ id: invoices.id })
+      if (!updated) return response({ error: 'Fatura não encontrada ou já paga.' }, 404)
+      return response({ ok: true })
+    }
 
     if (action === 'booking-status') {
       const status = text(body.status, 40)
