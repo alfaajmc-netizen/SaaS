@@ -1,4 +1,4 @@
 import './globals.css'
-export const metadata = { title: 'UniBook – Agenda, pedidos e entregas', description: 'Gestão de agenda, clientes, pedidos e entregas para barbearias, clínicas e hamburguerias.' }
-export const viewport = { themeColor: '#faf9f6' }
+export const metadata = { title: 'UniBook — Agenda e gestão do teu negócio', description: 'Organiza a agenda, os clientes e os pedidos do teu negócio num só lugar.' }
+export const viewport = { themeColor: '#f6f7f4', width: 'device-width', initialScale: 1 }
 export default function L({ children }) { return <html lang="pt"><body>{children}</body></html> }

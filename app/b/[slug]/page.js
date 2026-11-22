@@ -22,9 +22,13 @@ export default function Pub() {
     try {
       const items = Object.entries(cart).filter(([, quantity]) => quantity > 0).map(([id, quantity]) => ({ id, quantity }))
       if (burger && f.payment === 'Stripe') {
+        if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test((f.email || '').trim())) {
+          setBusy(false)
+          return setErr('Informe um email válido para receber a confirmação do pagamento.')
+        }
         const idempotencyId = requestId || crypto.randomUUID()
         setRequestId(idempotencyId)
-        const checkout = await apiRequest('/api/data', { method: 'POST', body: jsonBody({ action: 'checkout', businessId: b.id, customer: f.customer, phone: f.phone, address: f.address, coupon: f.coupon, items, requestId: idempotencyId }) })
+        const checkout = await apiRequest('/api/data', { method: 'POST', body: jsonBody({ action: 'checkout', businessId: b.id, customer: f.customer, phone: f.phone, email: f.email, address: f.address, coupon: f.coupon, items, requestId: idempotencyId }) })
         window.location.assign(checkout.url)
         return
       }
@@ -46,6 +50,6 @@ export default function Pub() {
       {burger && <div className="card"><h3>Cardápio</h3>{sv.map(v => <div className="row" key={v.id}><div><b>{v.name}</b><small>{kz(v.price)}</small></div><span><button type="button" className="g s" aria-label={`Remover ${v.name}`} onClick={() => { setCart({ ...cart, [v.id]: Math.max(0, (cart[v.id] || 0) - 1) }); setRequestId('') }}>−</button> <b>{cart[v.id] || 0}</b> <button type="button" className="s" aria-label={`Adicionar ${v.name}`} onClick={() => { setCart({ ...cart, [v.id]: (cart[v.id] || 0) + 1 }); setRequestId('') }}>+</button></span></div>)}</div>}
       <div className="card">{!burger && <><label>Serviço<select value={f.serviceId || sv[0]?.id || ''} onChange={set('serviceId')}>{sv.map(v => <option key={v.id} value={v.id}>{v.name} – {kz(v.price)}{v.duration ? ` · ${v.duration} min` : ''}</option>)}</select></label><label>Data e hora<input type="datetime-local" onChange={set('scheduledAt')} /></label></>}
         <label>Nome<input autoComplete="name" onChange={set('customer')} /></label><label>Telefone<input autoComplete="tel" onChange={set('phone')} /></label>
-        {burger && <><label>Morada de entrega<input autoComplete="street-address" onChange={set('address')} /></label><label>Pagamento<select defaultValue="Dinheiro" onChange={set('payment')}><option>Dinheiro</option><option>Multicaixa Express</option><option>Transferência</option><option>Pix</option><option value="Stripe">Cartão seguro com Stripe</option></select></label><label>Cupom<input placeholder="PRIMEIRO10" onChange={set('coupon')} /></label><h3>Total: {kz(total)}</h3></>}
+        {burger && <><label>Morada de entrega<input autoComplete="street-address" onChange={set('address')} required /></label><label>Email para confirmação<input type="email" autoComplete="email" inputMode="email" onChange={set('email')} required={f.payment === 'Stripe'} /></label><label>Pagamento<select value={f.payment || 'Dinheiro'} onChange={set('payment')}><option>Dinheiro</option><option>Multicaixa Express</option><option>Transferência</option><option value="Stripe">Cartão seguro com Stripe</option></select></label><label>Cupom<input placeholder="PRIMEIRO10" onChange={set('coupon')} /></label><h3>Total: {kz(total)}</h3></>}
         <div className="er" role="status">{err}</div><button style={{ width: '100%' }} disabled={busy} onClick={send}>{busy ? 'A enviar…' : burger ? 'Fazer pedido' : 'Confirmar marcação'}</button></div></>}</div></div>
 }
