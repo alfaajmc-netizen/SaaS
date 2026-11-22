@@ -45,6 +45,41 @@ export async function GET(request) {
     const { searchParams } = new URL(request.url)
     const resource = searchParams.get('resource')
 
+    if (resource === 'marketplace') {
+      const vendorRows = await db.select({
+        id: businesses.id,
+        slug: businesses.slug,
+        type: businesses.type,
+        name: businesses.name,
+        city: businesses.city,
+        hours: businesses.hours,
+      }).from(businesses).orderBy(desc(businesses.created_at)).limit(72)
+
+      if (!vendorRows.length) return response({ vendors: [] })
+
+      const serviceRows = await db.select({
+        id: services.id,
+        business_id: services.business_id,
+        name: services.name,
+        price: services.price,
+        duration: services.duration,
+      }).from(services)
+        .where(inArray(services.business_id, vendorRows.map(vendor => vendor.id)))
+        .orderBy(asc(services.name))
+
+      const servicesByBusiness = new Map()
+      for (const service of serviceRows) {
+        const list = servicesByBusiness.get(service.business_id) || []
+        list.push(service)
+        servicesByBusiness.set(service.business_id, list)
+      }
+
+      return response({ vendors: vendorRows.map(vendor => ({
+        ...vendor,
+        services: servicesByBusiness.get(vendor.id) || [],
+      })) })
+    }
+
     if (resource === 'plans') {
       const data = await db.select().from(plans).where(eq(plans.active, true)).orderBy(asc(plans.price))
       return response({ plans: data })
@@ -83,9 +118,23 @@ export async function GET(request) {
 
     if (resource === 'business') {
       const slug = text(searchParams.get('slug'), 120)
-      const [business] = await db.select().from(businesses).where(eq(businesses.slug, slug)).limit(1)
+      const [business] = await db.select({
+        id: businesses.id,
+        slug: businesses.slug,
+        type: businesses.type,
+        name: businesses.name,
+        city: businesses.city,
+        whatsapp: businesses.whatsapp,
+        hours: businesses.hours,
+      }).from(businesses).where(eq(businesses.slug, slug)).limit(1)
       if (!business) return response({ business: null, services: [] })
-      const data = await db.select().from(services).where(eq(services.business_id, business.id)).orderBy(asc(services.name))
+      const data = await db.select({
+        id: services.id,
+        business_id: services.business_id,
+        name: services.name,
+        price: services.price,
+        duration: services.duration,
+      }).from(services).where(eq(services.business_id, business.id)).orderBy(asc(services.name))
       return response({ business, services: data })
     }
 
