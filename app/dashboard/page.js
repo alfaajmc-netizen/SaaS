@@ -25,7 +25,7 @@ export default function Dash() {
     const requestedTab = new URLSearchParams(window.location.search).get('tab')
     if (['hoje', 'ag', 'cli', 'sv', 'prod', 'lk', 'inv', 'plan'].includes(requestedTab)) setTab(requestedTab)
   }, [])
-  const b = data?.business, bk = data?.bookings || [], sv = data?.services || [], products = data?.products || []
+  const b = data?.business, bk = data?.bookings || [], sv = data?.services || [], products = data?.products || [], notifications = data?.notifications || []
   if (isLoading) return <div className="wrap">A carregar…</div>
   if (!b) return <div className="wrap"><div className="card">{error?.status === 401 ? 'A abrir sessão…' : 'Não foi possível carregar o negócio.'}</div></div>
   const C = N[b.type], D = done(b.type), td = new Date().toDateString(), tb = bk.filter(r => new Date(r.scheduled_at).toDateString() === td)
@@ -34,6 +34,7 @@ export default function Dash() {
   const clients = Object.values(bk.reduce((m, r) => { const c = m[r.phone || r.customer] ||= { n: r.customer, p: r.phone, v: 0, f: 0 }; r.status === D && c.v++; r.status === 'Faltou' && c.f++; return m }, {}))
   const visibleBookings = bk.filter(r => !day || new Date(r.scheduled_at).toLocaleDateString('en-CA') === day)
   const request = async (path, options) => { setErr(''); try { await apiRequest(path, options); await mutate() } catch (failure) { setErr(failure.message) } }
+  const markNotificationsRead = () => request('/api/data', { method: 'PATCH', body: jsonBody({ action: 'policy-notifications-read' }) })
   const add = async () => {
     const service = sv.find(x => x.id === n.serviceId) || sv[0]
     if (!n.customer || !service) return setErr('Preencha o cliente e selecione um serviço.')
@@ -47,9 +48,14 @@ export default function Dash() {
     setNs({})
   }
   const wa = r => `https://wa.me/${(r.phone || '').replace(/\D/g, '')}?text=${encodeURIComponent(`Olá ${r.customer}, ${r.status === 'Saiu para entrega' ? 'o teu pedido saiu para entrega!' : 'lembrete: ' + r.service + ' em ' + new Date(r.scheduled_at).toLocaleString('pt-PT')} – ${b.name}`)}`
+  if (b.status === 'blocked') return <div className="wrap policy-locked"><div className="row"><h2>{b.name}</h2><button className="g s" onClick={async () => { await authClient.signOut(); location.href = '/' }}>Sair</button></div>
+    <section className="card policy-blocked-notice" role="alert"><h2>Conta bloqueada</h2><p>O acesso às ferramentas do negócio foi suspenso por violação da política da plataforma.</p>{b.policy_reason && <p><b>Motivo:</b> {b.policy_reason}</p>}<p>Consulte os avisos abaixo para ver as comunicações recebidas.</p></section>
+    <section className="card policy-notices" aria-label="Avisos da plataforma"><h3>Avisos da plataforma</h3>{notifications.map(item => <article className={`policy-notice policy-notice--${item.kind}`} key={item.id}><b>{item.kind === 'warning' ? 'Advertência' : item.kind === 'unblocked' ? 'Conta reativada' : 'Notificação'}</b><p>{item.message}</p><time dateTime={item.created_at}>{new Date(item.created_at).toLocaleString('pt-PT')}</time></article>)}</section>
+  </div>
   return <div className="wrap" style={{ '--ac': C.color }}>
     <div className="row"><h2>{C.icon} {b.name}</h2><button className="g s" onClick={async () => { await authClient.signOut(); location.href = '/' }}>Sair</button></div>
     <CheckoutReturnStatus />
+    {!!notifications.length && <section className="card policy-notices" aria-label="Avisos da plataforma"><div className="row"><h3>Avisos da plataforma</h3>{notifications.some(item => !item.read_at) && <button type="button" className="g s" onClick={markNotificationsRead}>Marcar como lidos</button>}</div>{notifications.map(item => <article className={`policy-notice policy-notice--${item.kind}`} key={item.id}><b>{item.kind === 'warning' ? 'Advertência da plataforma' : item.kind === 'unblocked' ? 'Conta reativada' : 'Notificação'}</b><p>{item.message}</p><time dateTime={item.created_at}>{new Date(item.created_at).toLocaleString('pt-PT')}</time></article>)}</section>}
     <div className="tabs">{[['hoje', 'Hoje'], ['ag', b.type === 'hamburgueria' || b.type === 'ecommerce' ? 'Pedidos e entregas' : 'Agenda'], ['cli', 'Clientes'], ...(b.type !== 'ecommerce' ? [['sv', b.type === 'hamburgueria' ? 'Cardápio' : 'Serviços']] : []), ['prod', 'Produtos e estoque'], ['lk', 'Link público'], ['inv', 'Faturas'], ['plan', 'Plano premium']].map(([i, l]) => <button key={i} className={tab === i ? 'on' : ''} onClick={() => setTab(i)}>{l}</button>)}</div>
     {tab === 'hoje' && <><div className="k"><div><small>Hoje</small><b>{tb.length}</b></div><div><small>Faturou hoje</small><b>{kz(tb.filter(r => r.status === D).reduce((s, r) => s + Number(r.price), 0))}</b></div><div><small>{b.type === 'hamburgueria' ? 'Em entrega' : 'Faltas'}</small><b>{b.type === 'hamburgueria' ? bk.filter(r => r.status === 'Saiu para entrega').length : bk.filter(r => r.status === 'Faltou').length}</b></div></div>
       <div className="card"><h3>{b.type === 'hamburgueria' ? 'Vendas concluídas' : 'Receita da semana'}</h3><div style={{ display: 'flex', alignItems: 'flex-end', gap: 6, height: 110 }}>{days.map(([d, v], i) => <div key={i} style={{ flex: 1, textAlign: 'center', fontSize: 11 }}><div title={kz(v)} style={{ height: Math.max(3, v / mx * 80), background: 'var(--ac)', borderRadius: '6px 6px 0 0' }} />{d}</div>)}</div></div></>}

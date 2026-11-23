@@ -15,7 +15,7 @@ async function loadAdmin(path) {
 }
 
 export default function Admin() {
-  const [tab, setTab] = useState('geral'), [np, setNp] = useState({}), [q, setQ] = useState(''), [err, setErr] = useState(''), [deletingId, setDeletingId] = useState('')
+  const [tab, setTab] = useState('geral'), [np, setNp] = useState({}), [q, setQ] = useState(''), [err, setErr] = useState(''), [deletingId, setDeletingId] = useState(''), [policyMessages, setPolicyMessages] = useState({})
   const { data, error, mutate, isLoading } = useSWR('/api/data?resource=admin', loadAdmin, { shouldRetryOnError: false })
   if (isLoading) return <div className="wrap">A carregar…</div>
   if (error?.status === 403) return <div className="wrap"><div className="card"><h2>Acesso negado</h2>Esta área é só para o dono da plataforma.<br /><a href="/">Voltar</a></div></div>
@@ -28,6 +28,14 @@ export default function Admin() {
   const mx = Math.max(1, ...days.map(d => d[2])), w7 = Date.now() - 7 * 864e5
   const update = async (path, options) => { setErr(''); try { await apiRequest(path, options); await mutate() } catch (failure) { setErr(failure.message) } }
   const chPlan = (id, planId) => update('/api/data', { method: 'PATCH', body: jsonBody({ action: 'business-plan', businessId: id, planId }) })
+  const policyAction = async (business, action) => {
+    const message = (policyMessages[business.id] || '').trim()
+    if (message.length < 8) return setErr('Descreva a infração com pelo menos 8 caracteres.')
+    if (action === 'seller-block' && !window.confirm(`Bloquear a conta de ${business.name}? O vendedor já recebeu uma advertência.`)) return
+    await update('/api/data', { method: 'POST', body: jsonBody({ action, businessId: business.id, message }) })
+    setPolicyMessages(current => ({ ...current, [business.id]: '' }))
+  }
+  const unblockBusiness = business => update('/api/data', { method: 'PATCH', body: jsonBody({ action: 'seller-unblock', businessId: business.id }) })
   const addPlan = async () => { if (!np.name) return setErr('Informe o nome do plano.')
     await update('/api/data', { method: 'POST', body: jsonBody({ action: 'admin-plan', name: np.name, price: Number(np.price) || 0, trialDays: Number(np.trial) || 0, features: np.features }) })
     setNp({})
@@ -36,13 +44,13 @@ export default function Admin() {
   const delPlan = async plan => { if (confirm(`Apagar o plano ${plan.name}?`)) await update(`/api/data?action=admin-plan&id=${plan.id}`, { method: 'DELETE' }) }
   const list = B.filter(b => `${b.name}${b.city || ''}${b.type}`.toLowerCase().includes(q.toLowerCase()))
   const unpaid = B.filter(b => !['active', 'trialing'].includes((b.subscription_status || 'none').toLowerCase()))
-  const removeBusiness = async business => {
-    const confirmText = `Eliminar permanentemente a conta de ${business.name}? Serão removidos os dados do negócio, produtos, marcações e faturas.${B.filter(item => item.owner === business.owner).length === 1 ? ' Como este é o único negócio do empresário, a conta de acesso também será eliminada.' : ''}`
+  const removeBusiness = async (business, policyViolation = false) => {
+    const confirmText = `Eliminar permanentemente a conta de ${business.name}?${policyViolation ? ' A conta e os respetivos dados serão eliminados por violação da política. Uma subscrição ativa também será cancelada.' : ''} Serão removidos os dados do negócio, produtos, marcações e faturas.${B.filter(item => item.owner === business.owner).length === 1 ? ' Como este é o único negócio do empresário, a conta de acesso também será eliminada.' : ''}`
     if (!window.confirm(confirmText)) return
     setErr('')
     setDeletingId(business.id)
     try {
-      await apiRequest(`/api/data?action=business-account&id=${business.id}`, { method: 'DELETE' })
+      await apiRequest(`/api/data?action=business-account&id=${business.id}&reason=${policyViolation ? 'policy' : 'unpaid'}`, { method: 'DELETE' })
       await mutate()
     } catch (failure) {
       setErr(failure.message)
@@ -52,7 +60,7 @@ export default function Admin() {
   }
   return <div className="wrap">
     <div className="row"><h2>Administração</h2><a className="btn g s" href="/">Site</a></div>
-    <div className="tabs">{[['geral', 'Visão geral'], ['neg', 'Negócios'], ['unpaid', `Sem pagamento (${unpaid.length})`], ['pl', 'Planos']].map(([i, l]) => <button key={i} className={tab === i ? 'on' : ''} onClick={() => setTab(i)}>{l}</button>)}</div>
+    <div className="tabs">{[['geral', 'Visão geral'], ['neg', 'Negócios'], ['policy', 'Política'], ['unpaid', `Sem pagamento (${unpaid.length})`], ['pl', 'Planos']].map(([i, l]) => <button key={i} className={tab === i ? 'on' : ''} onClick={() => setTab(i)}>{l}</button>)}</div>
     {tab === 'geral' && <><div className="k">
       <div><small>Negócios</small><b>{B.length}</b></div><div><small>Novos (7 dias)</small><b>{B.filter(b => +new Date(b.created_at) > w7).length}</b></div>
       <div><small>Receita mensal (MRR)</small><b>{kz(mrr)}</b></div><div><small>Marcações/pedidos</small><b>{K.length}</b></div>
@@ -63,9 +71,19 @@ export default function Admin() {
     {tab === 'neg' && <div className="card"><label>Pesquisar negócio, cidade ou nicho<input value={q} onChange={e => setQ(e.target.value)} /></label>
       {list.map(b => { const stats = st[b.id] || { n: 0, rev: 0 }; return <div className="row" key={b.id}><div><b>{N[b.type]?.name} · {b.name}</b><small>{b.city} · criado {new Date(b.created_at).toLocaleDateString('pt-PT')} · {stats.n} registos · {kz(stats.rev)} · <a href={`/b/${b.slug}`} target="_blank" rel="noreferrer">página</a></small></div>
         <select aria-label={`Plano de ${b.name}`} value={b.plan_id || ''} onChange={e => chPlan(b.id, e.target.value)}><option value="">Sem plano</option>{P.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}</select></div> })}</div>}
+    {tab === 'policy' && <><div className="card"><h3>Política da plataforma</h3><p>Registe a infração e envie uma advertência ao vendedor antes de aplicar bloqueio ou eliminação permanente. O vendedor recebe a notificação no painel.</p></div>
+      {B.map(b => <div className="card" key={b.id}><div className="row"><div><b>{N[b.type]?.name} · {b.name}</b><small>{b.owner_email || 'Email indisponível'} · {b.policy_warning_count || 0} advertências · Estado: {b.status === 'blocked' ? 'bloqueado' : 'ativo'}</small>{b.policy_reason && <small>Motivo do bloqueio: {b.policy_reason}</small>}</div></div>
+        <label htmlFor={`policy-${b.id}`}>Descrição da infração<textarea id={`policy-${b.id}`} rows={3} maxLength={1000} value={policyMessages[b.id] || ''} onChange={event => setPolicyMessages(current => ({ ...current, [b.id]: event.target.value }))} placeholder="Descreva claramente a violação e o que o vendedor deve corrigir." /></label>
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+          <button className="s" onClick={() => policyAction(b, 'seller-warning')}>Enviar advertência</button>
+          {b.status === 'blocked' ? <button className="s g" onClick={() => unblockBusiness(b)}>Desbloquear conta</button> : <button className="s danger" disabled={!b.policy_warning_count} onClick={() => policyAction(b, 'seller-block')}>Bloquear conta</button>}
+          <button className="s danger" disabled={deletingId === b.id || !b.policy_warning_count} onClick={() => removeBusiness(b, true)}>{deletingId === b.id ? 'A eliminar…' : 'Eliminar permanentemente'}</button>
+        </div>
+      </div>)}
+    </>}
     {tab === 'unpaid' && <div className="card"><h3>Contas sem pagamento ativo</h3><p>Inclui negócios sem assinatura ativa ou em período de avaliação. A remoção de uma assinatura em atraso também a cancela no Stripe.</p>
       {unpaid.length ? unpaid.map(b => <div className="row" key={b.id}><div><b>{N[b.type]?.name} · {b.name}</b><small>{b.owner_email || 'Email indisponível'} · {b.city || 'Sem cidade'} · Estado: {b.subscription_status || 'sem assinatura'} · <a href={`/b/${b.slug}`} target="_blank" rel="noreferrer">página</a></small></div>
-        <button className="s danger" disabled={deletingId === b.id} onClick={() => removeBusiness(b)}>{deletingId === b.id ? 'A eliminar…' : 'Eliminar conta'}</button></div>) : <p>Não há contas sem pagamento ativo.</p>}</div>}
+        <button className="s danger" disabled={deletingId === b.id || !b.policy_warning_count} onClick={() => removeBusiness(b)}>{deletingId === b.id ? 'A eliminar…' : b.policy_warning_count ? 'Eliminar conta' : 'Advertir primeiro'}</button></div>) : <p>Não há contas sem pagamento ativo.</p>}</div>}
     {tab === 'pl' && <><div className="card">{P.map(p => <div className="row" key={p.id}><div><b>{p.name}</b> {!p.active && <small>(inativo)</small>}<small>{kz(p.price)}/mês{p.trial_days ? ` · ${p.trial_days} dias grátis` : ''}{p.features ? ` · ${p.features}` : ''} · {B.filter(b => b.plan_id === p.id).length} negócios</small></div>
       <span><button className="g s" onClick={() => togPlan(p)}>{p.active ? 'Desativar' : 'Ativar'}</button> <button className="g s" onClick={() => delPlan(p)}>Remover</button></span></div>)}</div>
       <div className="card"><h3>Criar plano</h3><label>Nome<input value={np.name || ''} onChange={e => setNp({ ...np, name: e.target.value })} /></label><label>Preço mensal (Kz)<input type="number" min="0" value={np.price || ''} onChange={e => setNp({ ...np, price: e.target.value })} /></label>

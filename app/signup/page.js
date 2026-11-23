@@ -134,7 +134,7 @@ export default function Signup() {
         <button className="auth-submit" type="submit" disabled={busy}>
           {busy ? 'A criar conta…' : 'Criar conta grátis'} {!busy && <ArrowRight aria-hidden="true" />}
         </button>
-        <p className="auth-terms">Ao continuar, concordas com os termos de utilização do UniBook.</p>
+        <p className="auth-terms">Ao continuar, confirmas que leste os <a href="/politicas/termos-de-uso">termos de uso</a> e a <a href="/politicas/politica-de-privacidade">política de privacidade</a>.</p>
       </form>
       <p className="auth-switch">Já tens conta? <a href="/login">Entrar</a></p>
       <a className="auth-back" href="/">Voltar à página inicial</a>
