@@ -2,7 +2,7 @@ import { and, asc, desc, eq, gte, inArray, sql } from 'drizzle-orm'
 import { NextResponse } from 'next/server'
 import { auth, isTrustedRequestOrigin } from '@/lib/auth'
 import { db } from '@/lib/db'
-import { admins, bookings, businesses, businessSubscriptions, invoices, plans, products, services } from '@/lib/db/schema'
+import { admins, bookings, businesses, businessSubscriptions, invoices, plans, products, services, user as authUsers } from '@/lib/db/schema'
 import { syncStripeSubscription } from '@/lib/billing'
 import { N } from '@/lib/niches'
 import { getStripe } from '@/lib/stripe'
@@ -184,12 +184,24 @@ export async function GET(request) {
 
     if (resource === 'admin') {
       if (!await requireAdmin(request)) return response({ error: 'Acesso negado.' }, 403)
-      const [businessRows, bookingRows, planRows] = await Promise.all([
+      const [businessRows, bookingRows, planRows, ownerRows, subscriptionRows] = await Promise.all([
         db.select().from(businesses).orderBy(desc(businesses.created_at)),
         db.select({ business_id: bookings.business_id, price: bookings.price, status: bookings.status, created_at: bookings.created_at }).from(bookings).orderBy(desc(bookings.created_at)).limit(50_000),
         db.select().from(plans).orderBy(asc(plans.price)),
+        db.select({ id: authUsers.id, email: authUsers.email }).from(authUsers),
+        db.select().from(businessSubscriptions).orderBy(desc(businessSubscriptions.created_at)),
       ])
-      return response({ businesses: businessRows, bookings: bookingRows, plans: planRows })
+      const ownerEmails = new Map(ownerRows.map(owner => [owner.id, owner.email]))
+      const latestSubscriptions = new Map()
+      for (const subscription of subscriptionRows) {
+        if (!latestSubscriptions.has(subscription.business_id)) latestSubscriptions.set(subscription.business_id, subscription)
+      }
+      const businessesWithAccount = businessRows.map(business => ({
+        ...business,
+        owner_email: ownerEmails.get(business.owner) || null,
+        subscription_status: latestSubscriptions.get(business.id)?.status || 'none',
+      }))
+      return response({ businesses: businessesWithAccount, bookings: bookingRows, plans: planRows })
     }
 
     return response({ error: 'Recurso não encontrado.' }, 404)
@@ -624,6 +636,39 @@ export async function DELETE(request) {
       if (!await requireAdmin(request)) return response({ error: 'Acesso negado.' }, 403)
       if (!validUuid(id)) return response({ error: 'Plano inválido.' }, 400)
       await db.delete(plans).where(eq(plans.id, id))
+      return response({ ok: true })
+    }
+
+    if (action === 'business-account') {
+      if (!await requireAdmin(request)) return response({ error: 'Acesso negado.' }, 403)
+      if (!validUuid(id)) return response({ error: 'Conta de negócio inválida.' }, 400)
+      const [business] = await db.select().from(businesses).where(eq(businesses.id, id)).limit(1)
+      if (!business) return response({ error: 'Conta de negócio não encontrada.' }, 404)
+      const subscriptions = await db.select().from(businessSubscriptions)
+        .where(eq(businessSubscriptions.business_id, business.id))
+      if (subscriptions.some(subscription => ['active', 'trialing'].includes(subscription.status))) {
+        return response({ error: 'Esta conta tem uma assinatura ativa ou em período de avaliação e não pode ser removida por falta de pagamento.' }, 409)
+      }
+      for (const subscription of subscriptions) {
+        if (['past_due', 'incomplete'].includes(subscription.status) && subscription.stripe_subscription_id) {
+          await getStripe().subscriptions.cancel(subscription.stripe_subscription_id)
+        }
+      }
+      const ownedBusinesses = await db.select({ id: businesses.id }).from(businesses)
+        .where(eq(businesses.owner, business.owner))
+      await db.transaction(async tx => {
+        await tx.delete(invoices).where(eq(invoices.business_id, business.id))
+        await tx.delete(bookings).where(eq(bookings.business_id, business.id))
+        await tx.delete(products).where(eq(products.business_id, business.id))
+        await tx.delete(services).where(eq(services.business_id, business.id))
+        await tx.delete(businessSubscriptions).where(eq(businessSubscriptions.business_id, business.id))
+        await tx.delete(businesses).where(eq(businesses.id, business.id))
+        if (ownedBusinesses.length === 1 && ownedBusinesses[0].id === business.id) {
+          const [owner] = await tx.select({ email: authUsers.email }).from(authUsers).where(eq(authUsers.id, business.owner)).limit(1)
+          const [admin] = owner?.email ? await tx.select({ email: admins.email }).from(admins).where(eq(admins.email, owner.email.toLowerCase())).limit(1) : []
+          if (owner && !admin) await tx.delete(authUsers).where(eq(authUsers.id, business.owner))
+        }
+      })
       return response({ ok: true })
     }
 

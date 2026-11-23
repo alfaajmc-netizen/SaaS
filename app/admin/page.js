@@ -15,7 +15,7 @@ async function loadAdmin(path) {
 }
 
 export default function Admin() {
-  const [tab, setTab] = useState('geral'), [np, setNp] = useState({}), [q, setQ] = useState(''), [err, setErr] = useState('')
+  const [tab, setTab] = useState('geral'), [np, setNp] = useState({}), [q, setQ] = useState(''), [err, setErr] = useState(''), [deletingId, setDeletingId] = useState('')
   const { data, error, mutate, isLoading } = useSWR('/api/data?resource=admin', loadAdmin, { shouldRetryOnError: false })
   if (isLoading) return <div className="wrap">A carregar…</div>
   if (error?.status === 403) return <div className="wrap"><div className="card"><h2>Acesso negado</h2>Esta área é só para o dono da plataforma.<br /><a href="/">Voltar</a></div></div>
@@ -35,19 +35,37 @@ export default function Admin() {
   const togPlan = plan => update('/api/data', { method: 'PATCH', body: jsonBody({ action: 'admin-plan', id: plan.id }) })
   const delPlan = async plan => { if (confirm(`Apagar o plano ${plan.name}?`)) await update(`/api/data?action=admin-plan&id=${plan.id}`, { method: 'DELETE' }) }
   const list = B.filter(b => `${b.name}${b.city || ''}${b.type}`.toLowerCase().includes(q.toLowerCase()))
+  const unpaid = B.filter(b => !['active', 'trialing'].includes((b.subscription_status || 'none').toLowerCase()))
+  const removeBusiness = async business => {
+    const confirmText = `Eliminar permanentemente a conta de ${business.name}? Serão removidos os dados do negócio, produtos, marcações e faturas.${B.filter(item => item.owner === business.owner).length === 1 ? ' Como este é o único negócio do empresário, a conta de acesso também será eliminada.' : ''}`
+    if (!window.confirm(confirmText)) return
+    setErr('')
+    setDeletingId(business.id)
+    try {
+      await apiRequest(`/api/data?action=business-account&id=${business.id}`, { method: 'DELETE' })
+      await mutate()
+    } catch (failure) {
+      setErr(failure.message)
+    } finally {
+      setDeletingId('')
+    }
+  }
   return <div className="wrap">
     <div className="row"><h2>Administração</h2><a className="btn g s" href="/">Site</a></div>
-    <div className="tabs">{[['geral', 'Visão geral'], ['neg', 'Negócios'], ['pl', 'Planos']].map(([i, l]) => <button key={i} className={tab === i ? 'on' : ''} onClick={() => setTab(i)}>{l}</button>)}</div>
+    <div className="tabs">{[['geral', 'Visão geral'], ['neg', 'Negócios'], ['unpaid', `Sem pagamento (${unpaid.length})`], ['pl', 'Planos']].map(([i, l]) => <button key={i} className={tab === i ? 'on' : ''} onClick={() => setTab(i)}>{l}</button>)}</div>
     {tab === 'geral' && <><div className="k">
       <div><small>Negócios</small><b>{B.length}</b></div><div><small>Novos (7 dias)</small><b>{B.filter(b => +new Date(b.created_at) > w7).length}</b></div>
       <div><small>Receita mensal (MRR)</small><b>{kz(mrr)}</b></div><div><small>Marcações/pedidos</small><b>{K.length}</b></div>
-      <div><small>Volume dos clientes</small><b>{kz(vol)}</b></div><div><small>Com plano pago</small><b>{B.filter(b => Number(plan[b.plan_id]?.price) > 0).length}</b></div>
+      <div><small>Volume dos clientes</small><b>{kz(vol)}</b></div><div><small>Com plano pago</small><b>{B.filter(b => Number(plan[b.plan_id]?.price) > 0).length}</b></div><div><small>Sem pagamento ativo</small><b>{unpaid.length}</b></div>
       {Object.entries(N).map(([k, v]) => <div key={k}><small>{v.name}</small><b>{B.filter(b => b.type === k).length}</b></div>)}</div>
       <div className="card"><h3>Marcações por dia (14 dias)</h3><div style={{ display: 'flex', alignItems: 'flex-end', gap: 4, height: 110 }}>{days.map(([d, , count], i) => <div key={i} style={{ flex: 1, textAlign: 'center', fontSize: 10 }}><div title={String(count)} style={{ height: Math.max(3, count / mx * 80), background: 'var(--ac)', borderRadius: '5px 5px 0 0' }} />{d}</div>)}</div></div>
       <div className="card"><h3>Novos negócios por dia</h3>{days.map(([d, count], i) => count ? <span key={i} style={{ marginRight: 10 }}>dia {d}: <b>{count}</b></span> : null)}{!days.some(d => d[1]) && <span style={{ color: 'var(--mu)' }}>Nenhum nos últimos 14 dias.</span>}</div></>}
     {tab === 'neg' && <div className="card"><label>Pesquisar negócio, cidade ou nicho<input value={q} onChange={e => setQ(e.target.value)} /></label>
       {list.map(b => { const stats = st[b.id] || { n: 0, rev: 0 }; return <div className="row" key={b.id}><div><b>{N[b.type]?.name} · {b.name}</b><small>{b.city} · criado {new Date(b.created_at).toLocaleDateString('pt-PT')} · {stats.n} registos · {kz(stats.rev)} · <a href={`/b/${b.slug}`} target="_blank" rel="noreferrer">página</a></small></div>
         <select aria-label={`Plano de ${b.name}`} value={b.plan_id || ''} onChange={e => chPlan(b.id, e.target.value)}><option value="">Sem plano</option>{P.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}</select></div> })}</div>}
+    {tab === 'unpaid' && <div className="card"><h3>Contas sem pagamento ativo</h3><p>Inclui negócios sem assinatura ativa ou em período de avaliação. A remoção de uma assinatura em atraso também a cancela no Stripe.</p>
+      {unpaid.length ? unpaid.map(b => <div className="row" key={b.id}><div><b>{N[b.type]?.name} · {b.name}</b><small>{b.owner_email || 'Email indisponível'} · {b.city || 'Sem cidade'} · Estado: {b.subscription_status || 'sem assinatura'} · <a href={`/b/${b.slug}`} target="_blank" rel="noreferrer">página</a></small></div>
+        <button className="s danger" disabled={deletingId === b.id} onClick={() => removeBusiness(b)}>{deletingId === b.id ? 'A eliminar…' : 'Eliminar conta'}</button></div>) : <p>Não há contas sem pagamento ativo.</p>}</div>}
     {tab === 'pl' && <><div className="card">{P.map(p => <div className="row" key={p.id}><div><b>{p.name}</b> {!p.active && <small>(inativo)</small>}<small>{kz(p.price)}/mês{p.trial_days ? ` · ${p.trial_days} dias grátis` : ''}{p.features ? ` · ${p.features}` : ''} · {B.filter(b => b.plan_id === p.id).length} negócios</small></div>
       <span><button className="g s" onClick={() => togPlan(p)}>{p.active ? 'Desativar' : 'Ativar'}</button> <button className="g s" onClick={() => delPlan(p)}>Remover</button></span></div>)}</div>
       <div className="card"><h3>Criar plano</h3><label>Nome<input value={np.name || ''} onChange={e => setNp({ ...np, name: e.target.value })} /></label><label>Preço mensal (Kz)<input type="number" min="0" value={np.price || ''} onChange={e => setNp({ ...np, price: e.target.value })} /></label>
