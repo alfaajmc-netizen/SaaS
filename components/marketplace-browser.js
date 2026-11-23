@@ -8,10 +8,11 @@ import MarketplaceVendorCard from './marketplace-vendor-card'
 import SiteHeader from './site-header'
 
 const categories = [
-  { id: 'all', label: 'Tudo' },
+  { id: 'all', label: 'Todos' },
   { id: 'barbearia', label: 'Barbearias' },
   { id: 'clinica', label: 'Clínicas' },
-  { id: 'hamburgueria', label: 'E-commerce' },
+  { id: 'hamburgueria', label: 'Hamburguerias' },
+  { id: 'ecommerce', label: 'E-commerce' },
 ]
 
 export default function PublicMarketplace() {
@@ -24,7 +25,7 @@ export default function PublicMarketplace() {
     const term = query.trim().toLocaleLowerCase('pt-PT')
     return vendors.filter(vendor => {
       const matchesCategory = category === 'all' || vendor.type === category
-      const searchable = [vendor.name, vendor.city, ...(vendor.services || []).map(service => service.name)]
+      const searchable = [vendor.name, vendor.city, ...(vendor.services || []).map(service => service.name), ...(vendor.products || []).flatMap(product => [product.name, product.category])]
         .filter(Boolean).join(' ').toLocaleLowerCase('pt-PT')
       return matchesCategory && (!term || searchable.includes(term))
     })
@@ -36,16 +37,16 @@ export default function PublicMarketplace() {
       <main>
         <section className="market-hero">
           <div className="market-hero-content">
-            <span className="market-eyebrow"><Store aria-hidden="true" /> Negócios locais, num só lugar</span>
-            <h1>Encontra o que precisas.<br /><span>Direto de quem faz.</span></h1>
-            <p>Descobre serviços, produtos e profissionais da tua cidade. Explora e faz o teu pedido sem criar conta.</p>
+            <span className="market-eyebrow"><Store aria-hidden="true" /> Serviços, lojas e restaurantes</span>
+            <h1>Encontre serviços e produtos.<br /><span>Consulte. Escolha. Peça.</span></h1>
+            <p>Pesquise vendedores, consulte preços e faça pedidos sem criar uma conta.</p>
             <div className="market-search-wrap">
               <Search aria-hidden="true" />
               <label className="sr-only" htmlFor="marketplace-search">Pesquisar negócios, serviços ou cidade</label>
               <input id="marketplace-search" type="search" placeholder="Pesquisar negócio, serviço ou cidade" value={query} onChange={event => setQuery(event.target.value)} />
               <a href="#negocios" className="market-search-button" aria-label="Ver negócios"><ArrowDown aria-hidden="true" /></a>
             </div>
-            <div className="market-trust"><ShieldCheck aria-hidden="true" /><span>Navegação livre para clientes. Conta necessária apenas para gerir um negócio.</span></div>
+            <div className="market-trust"><ShieldCheck aria-hidden="true" /><span>Os catálogos são públicos. Apenas os vendedores precisam de conta.</span></div>
           </div>
           <div className="market-hero-art" aria-hidden="true">
             <div className="hero-art-ring hero-art-ring-one" />
@@ -70,8 +71,8 @@ export default function PublicMarketplace() {
           </div>
 
           <div className="market-section-heading">
-            <div><span className="market-section-kicker">Explora a comunidade</span><h2>Negócios em destaque</h2></div>
-            <p>Serviços e produtos publicados pelos próprios vendedores.</p>
+            <div><span className="market-section-kicker">Catálogos publicados</span><h2>Vendedores e produtos</h2></div>
+            <p>Consulte serviços, menus e produtos disponíveis.</p>
           </div>
 
           {isLoading ? (
@@ -88,20 +89,20 @@ export default function PublicMarketplace() {
           ) : (
             <div className="market-empty">
               <span className="market-empty-icon"><Store aria-hidden="true" /></span>
-              <h3>{vendors.length ? 'Ainda não encontrámos resultados' : 'Os primeiros negócios estão a chegar'}</h3>
-              <p>{vendors.length ? 'Experimenta outra pesquisa ou categoria.' : 'Os catálogos publicados pelos vendedores vão aparecer aqui para todos os clientes, sem necessidade de iniciar sessão.'}</p>
-              {vendors.length > 0 && <button type="button" className="market-retry" onClick={() => { setQuery(''); setCategory('all') }}>Limpar filtros</button>}
+              <h3>{vendors.length ? 'Nenhum vendedor encontrado' : 'Ainda não há catálogos publicados'}</h3>
+              <p>{vendors.length ? 'Altere a pesquisa ou selecione outra categoria.' : 'Os catálogos publicados pelos vendedores ficarão disponíveis nesta página, sem cadastro para os clientes.'}</p>
+              {vendors.length > 0 && <button type="button" className="market-retry" onClick={() => { setQuery(''); setCategory('all') }}>Limpar pesquisa e filtros</button>}
             </div>
           )}
         </section>
 
         <section className="market-seller-banner">
           <div className="market-seller-mark"><Store aria-hidden="true" /></div>
-          <div><span className="market-section-kicker">Para vendedores</span><h2>O teu negócio merece ser encontrado.</h2><p>Cria uma conta para publicar o teu catálogo e gerir marcações e pedidos no teu dashboard.</p></div>
-          <a href="/signup" className="market-seller-button">Criar conta de vendedor</a>
+          <div><span className="market-section-kicker">Área do vendedor</span><h2>Publique serviços ou produtos.</h2><p>Crie a conta do seu negócio, organize o catálogo e acompanhe os pedidos recebidos.</p></div>
+          <a href="/signup" className="market-seller-button">Registar negócio</a>
         </section>
       </main>
-      <footer className="market-footer"><a href="/marketplace">UniBook Marketplace</a><span>Explora sem conta · Gere o teu negócio com uma conta</span></footer>
+      <footer className="market-footer"><a href="/marketplace">UniBook</a><span>Catálogos públicos para clientes · Gestão reservada aos vendedores</span></footer>
     </div>
   )
 }
