@@ -7,6 +7,7 @@ import { N, done, kz } from '../../lib/niches'
 import BillingPanel from '../../components/billing-panel'
 import CheckoutReturnStatus from '../../components/checkout-return-status'
 import InvoicesPanel from '../../components/invoices-panel'
+import ProductManager from '../../components/product-manager'
 
 async function loadDashboard(path) {
   try {
@@ -22,9 +23,9 @@ export default function Dash() {
   const { data, error, mutate, isLoading } = useSWR('/api/data?resource=dashboard', loadDashboard, { shouldRetryOnError: false })
   useEffect(() => {
     const requestedTab = new URLSearchParams(window.location.search).get('tab')
-    if (['hoje', 'ag', 'cli', 'sv', 'lk', 'inv', 'plan'].includes(requestedTab)) setTab(requestedTab)
+    if (['hoje', 'ag', 'cli', 'sv', 'prod', 'lk', 'inv', 'plan'].includes(requestedTab)) setTab(requestedTab)
   }, [])
-  const b = data?.business, bk = data?.bookings || [], sv = data?.services || []
+  const b = data?.business, bk = data?.bookings || [], sv = data?.services || [], products = data?.products || []
   if (isLoading) return <div className="wrap">A carregar…</div>
   if (!b) return <div className="wrap"><div className="card">{error?.status === 401 ? 'A abrir sessão…' : 'Não foi possível carregar o negócio.'}</div></div>
   const C = N[b.type], D = done(b.type), td = new Date().toDateString(), tb = bk.filter(r => new Date(r.scheduled_at).toDateString() === td)
@@ -49,7 +50,7 @@ export default function Dash() {
   return <div className="wrap" style={{ '--ac': C.color }}>
     <div className="row"><h2>{C.icon} {b.name}</h2><button className="g s" onClick={async () => { await authClient.signOut(); location.href = '/' }}>Sair</button></div>
     <CheckoutReturnStatus />
-    <div className="tabs">{[['hoje', 'Hoje'], ['ag', b.type === 'hamburgueria' ? 'Pedidos e entregas' : 'Agenda'], ['cli', 'Clientes'], ['sv', b.type === 'hamburgueria' ? 'Cardápio' : 'Serviços'], ['lk', 'Link público'], ['inv', 'Faturas'], ['plan', 'Plano premium']].map(([i, l]) => <button key={i} className={tab === i ? 'on' : ''} onClick={() => setTab(i)}>{l}</button>)}</div>
+    <div className="tabs">{[['hoje', 'Hoje'], ['ag', b.type === 'hamburgueria' || b.type === 'ecommerce' ? 'Pedidos e entregas' : 'Agenda'], ['cli', 'Clientes'], ...(b.type !== 'ecommerce' ? [['sv', b.type === 'hamburgueria' ? 'Cardápio' : 'Serviços']] : []), ['prod', 'Produtos e estoque'], ['lk', 'Link público'], ['inv', 'Faturas'], ['plan', 'Plano premium']].map(([i, l]) => <button key={i} className={tab === i ? 'on' : ''} onClick={() => setTab(i)}>{l}</button>)}</div>
     {tab === 'hoje' && <><div className="k"><div><small>Hoje</small><b>{tb.length}</b></div><div><small>Faturou hoje</small><b>{kz(tb.filter(r => r.status === D).reduce((s, r) => s + Number(r.price), 0))}</b></div><div><small>{b.type === 'hamburgueria' ? 'Em entrega' : 'Faltas'}</small><b>{b.type === 'hamburgueria' ? bk.filter(r => r.status === 'Saiu para entrega').length : bk.filter(r => r.status === 'Faltou').length}</b></div></div>
       <div className="card"><h3>{b.type === 'hamburgueria' ? 'Vendas concluídas' : 'Receita da semana'}</h3><div style={{ display: 'flex', alignItems: 'flex-end', gap: 6, height: 110 }}>{days.map(([d, v], i) => <div key={i} style={{ flex: 1, textAlign: 'center', fontSize: 11 }}><div title={kz(v)} style={{ height: Math.max(3, v / mx * 80), background: 'var(--ac)', borderRadius: '6px 6px 0 0' }} />{d}</div>)}</div></div></>}
     {tab === 'ag' && <><div className="card"><h3>{b.type === 'hamburgueria' ? 'Resumo de entregas' : 'Nova marcação'}</h3>{b.type === 'hamburgueria' ? <p>Atualize os pedidos entre Novo, Em preparo, Saiu para entrega e Entregue. Use o WhatsApp para coordenar a entrega com o cliente.</p> : <><label>Cliente<input value={n.customer || ''} onChange={e => setNew({ ...n, customer: e.target.value })} /></label><label>Telefone<input value={n.phone || ''} onChange={e => setNew({ ...n, phone: e.target.value })} /></label>
@@ -59,6 +60,7 @@ export default function Dash() {
     {tab === 'cli' && <div className="card">{clients.length ? clients.map(c => <div className="row" key={c.n + c.p}><div><b>{c.n}</b><small>{c.p} · {c.v} visitas{c.f ? ` · ${c.f} faltas` : ''}</small></div>{b.type === 'barbearia' && <span>{c.v % 10}/10 {c.v >= 10 && 'bónus disponível'}</span>}</div>) : <p>Ainda não há histórico de clientes.</p>}</div>}
     {tab === 'sv' && <><div className="card">{sv.map(s => <div className="row" key={s.id}><div><b>{s.name}</b><small>{s.duration ? `${s.duration} minutos` : 'Sem duração definida'}</small></div><span><input aria-label={`Preço de ${s.name}`} type="number" min="0" style={{ width: 110 }} defaultValue={s.price} onBlur={e => request('/api/data', { method: 'PATCH', body: jsonBody({ action: 'service-price', id: s.id, price: Number(e.target.value) }) })} /> <button className="g s" aria-label={`Remover ${s.name}`} onClick={() => request(`/api/data?action=service&id=${s.id}`, { method: 'DELETE' })}>Remover</button></span></div>)}</div>
       <div className="card"><h3>{b.type === 'hamburgueria' ? 'Adicionar item ao cardápio' : 'Adicionar serviço'}</h3><label>Nome<input value={ns.name || ''} onChange={e => setNs({ ...ns, name: e.target.value })} /></label><label>Preço<input type="number" min="0" value={ns.price || ''} onChange={e => setNs({ ...ns, price: e.target.value })} /></label>{b.type !== 'hamburgueria' && <label>Duração (minutos)<input type="number" min="0" max="720" value={ns.duration || ''} onChange={e => setNs({ ...ns, duration: e.target.value })} /></label>}<button onClick={addSv}>Adicionar</button></div></>}
+    {tab === 'prod' && b.type === 'ecommerce' && <ProductManager products={products} onRefresh={mutate} />}
     {tab === 'lk' && <div className="card"><h3>Página pública</h3><input readOnly aria-label="Link público" value={link} /><a className="btn" href={`/b/${b.slug}`}>Abrir</a></div>}
     {tab === 'inv' && <InvoicesPanel business={b} bookings={bk} />}
     {tab === 'plan' && <BillingPanel business={b} plans={data?.plans || []} subscription={data?.subscription} onRefresh={mutate} />}

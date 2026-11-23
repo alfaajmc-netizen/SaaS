@@ -11,14 +11,16 @@ const categoryIcons = {
 export default function MarketplaceVendorCard({ vendor }) {
   const category = N[vendor.type]
   const Icon = categoryIcons[vendor.type] || Store
-  const isShop = vendor.type === 'hamburgueria'
-  const services = vendor.services || []
+  const isBurger = vendor.type === 'hamburgueria'
+  const isEcommerce = vendor.type === 'ecommerce'
+  const isShop = isBurger || isEcommerce
+  const services = isEcommerce ? (vendor.products || []) : (vendor.services || [])
 
   return (
     <article className="vendor-card" style={{ '--vendor-accent': category?.color || '#446451' }}>
       <div className="vendor-card-top">
         <span className="vendor-icon"><Icon aria-hidden="true" /></span>
-        <span className="vendor-category">{isShop ? 'E-commerce' : category?.name || 'Negócio local'}</span>
+        <span className="vendor-category">{category?.name || 'Negócio local'}</span>
       </div>
       <h3>{vendor.name}</h3>
       <div className="vendor-meta">
@@ -33,7 +35,7 @@ export default function MarketplaceVendorCard({ vendor }) {
         <ul className="vendor-listings">
           {services.slice(0, 3).map(service => (
             <li key={service.id}>
-              <span className="vendor-listing-name">{service.name}</span>
+              <span className="vendor-listing-name">{isEcommerce && service.image_url && <img className="vendor-product-thumb" src={service.image_url} alt="" loading="lazy" />}{service.name}</span>
               <span className="vendor-listing-price">{kz(service.price)}</span>
             </li>
           ))}

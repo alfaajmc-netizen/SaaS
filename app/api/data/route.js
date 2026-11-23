@@ -1,8 +1,8 @@
-import { and, asc, desc, eq, inArray } from 'drizzle-orm'
+import { and, asc, desc, eq, gte, inArray, sql } from 'drizzle-orm'
 import { NextResponse } from 'next/server'
 import { auth, isTrustedRequestOrigin } from '@/lib/auth'
 import { db } from '@/lib/db'
-import { admins, bookings, businesses, businessSubscriptions, invoices, plans, services } from '@/lib/db/schema'
+import { admins, bookings, businesses, businessSubscriptions, invoices, plans, products, services } from '@/lib/db/schema'
 import { syncStripeSubscription } from '@/lib/billing'
 import { N } from '@/lib/niches'
 import { getStripe } from '@/lib/stripe'
@@ -67,16 +67,34 @@ export async function GET(request) {
         .where(inArray(services.business_id, vendorRows.map(vendor => vendor.id)))
         .orderBy(asc(services.name))
 
+      const productRows = await db.select({
+        id: products.id,
+        business_id: products.business_id,
+        name: products.name,
+        description: products.description,
+        price: products.price,
+        stock: products.stock,
+        category: products.category,
+        image_url: products.image_url,
+      }).from(products).where(and(inArray(products.business_id, vendorRows.map(vendor => vendor.id)), eq(products.published, true))).orderBy(desc(products.created_at))
+
       const servicesByBusiness = new Map()
       for (const service of serviceRows) {
         const list = servicesByBusiness.get(service.business_id) || []
         list.push(service)
         servicesByBusiness.set(service.business_id, list)
       }
+      const productsByBusiness = new Map()
+      for (const product of productRows) {
+        const list = productsByBusiness.get(product.business_id) || []
+        list.push(product)
+        productsByBusiness.set(product.business_id, list)
+      }
 
       return response({ vendors: vendorRows.map(vendor => ({
         ...vendor,
         services: servicesByBusiness.get(vendor.id) || [],
+        products: productsByBusiness.get(vendor.id) || [],
       })) })
     }
 
@@ -128,14 +146,12 @@ export async function GET(request) {
         hours: businesses.hours,
       }).from(businesses).where(eq(businesses.slug, slug)).limit(1)
       if (!business) return response({ business: null, services: [] })
-      const data = await db.select({
-        id: services.id,
-        business_id: services.business_id,
-        name: services.name,
-        price: services.price,
-        duration: services.duration,
-      }).from(services).where(eq(services.business_id, business.id)).orderBy(asc(services.name))
-      return response({ business, services: data })
+      const [serviceRows, productRows] = await Promise.all([
+        db.select({ id: services.id, business_id: services.business_id, name: services.name, price: services.price, duration: services.duration })
+          .from(services).where(eq(services.business_id, business.id)).orderBy(asc(services.name)),
+        db.select().from(products).where(and(eq(products.business_id, business.id), eq(products.published, true))).orderBy(desc(products.created_at)),
+      ])
+      return response({ business, services: serviceRows, products: productRows })
     }
 
     if (resource === 'invoices') {
@@ -153,16 +169,17 @@ export async function GET(request) {
       const auth = await currentUser(request)
       if (!auth) return response({ error: 'Sessão expirada. Entre novamente.' }, 401)
       const business = await businessForOwner(auth.user.id)
-      if (!business) return response({ business: null, bookings: [], services: [], plans: [], subscription: null })
-      const [bookingRows, serviceRows, planRows, subscriptionRows] = await Promise.all([
+      if (!business)         return response({ business: null, bookings: [], services: [], products: [], plans: [], subscription: null })
+      const [bookingRows, serviceRows, productRows, planRows, subscriptionRows] = await Promise.all([
         db.select().from(bookings).where(eq(bookings.business_id, business.id)).orderBy(desc(bookings.scheduled_at)),
         db.select().from(services).where(eq(services.business_id, business.id)).orderBy(asc(services.name)),
+        db.select().from(products).where(eq(products.business_id, business.id)).orderBy(desc(products.created_at)),
         db.select().from(plans).where(eq(plans.active, true)).orderBy(asc(plans.price)),
         db.select().from(businessSubscriptions)
           .where(and(eq(businessSubscriptions.userId, auth.user.id), eq(businessSubscriptions.business_id, business.id)))
           .orderBy(desc(businessSubscriptions.created_at)).limit(1),
       ])
-      return response({ business, bookings: bookingRows, services: serviceRows, plans: planRows, subscription: subscriptionRows[0] || null })
+      return response({ business, bookings: bookingRows, services: serviceRows, products: productRows, plans: planRows, subscription: subscriptionRows[0] || null })
     }
 
     if (resource === 'admin') {
@@ -259,24 +276,30 @@ export async function POST(request) {
       const [business] = await db.select().from(businesses).where(eq(businesses.id, businessId)).limit(1)
       if (!business) return response({ error: 'Negócio não encontrado.' }, 404)
       const isBurger = business.type === 'hamburgueria'
-      if (isBurger && !text(body.address, 300)) return response({ error: 'Informe a morada de entrega.' }, 400)
+      const items = Array.isArray(body.items) ? body.items : []
+      const isProductOrder = items.length > 0
+      const address = text(body.address, 300)
+      if (isProductOrder && !address) return response({ error: 'Informe a morada de entrega.' }, 400)
       let serviceName = ''
       let total = 0
       let scheduledAt = new Date()
+      let orderLines = []
 
-      if (isBurger) {
-        const items = Array.isArray(body.items) ? body.items : []
+      if (isProductOrder) {
         const quantityTotal = items.reduce((sum, item) => sum + (Number.isInteger(item.quantity) && item.quantity > 0 ? item.quantity : 0), 0)
         if (!items.length || quantityTotal > 50 || items.some(item => !validUuid(item.id) || !Number.isInteger(item.quantity) || item.quantity < 1 || item.quantity > 20)) {
           return response({ error: 'Revise os itens e as quantidades do pedido.' }, 400)
         }
         const ids = [...new Set(items.map(item => item.id))]
-        const menuItems = await db.select().from(services).where(and(eq(services.business_id, business.id), inArray(services.id, ids)))
-        if (menuItems.length !== ids.length) return response({ error: 'Um dos itens já não está disponível.' }, 400)
-        const byId = new Map(menuItems.map(item => [item.id, item]))
-        const lines = items.map(item => ({ item: byId.get(item.id), quantity: item.quantity }))
-        total = lines.reduce((sum, line) => sum + Number(line.item.price) * line.quantity, 0)
-        serviceName = lines.map(line => `${line.quantity}x ${line.item.name}`).join(', ')
+        const catalogItems = isBurger
+          ? await db.select().from(services).where(and(eq(services.business_id, business.id), inArray(services.id, ids)))
+          : await db.select().from(products).where(and(eq(products.business_id, business.id), eq(products.published, true), inArray(products.id, ids)))
+        if (catalogItems.length !== ids.length) return response({ error: 'Um dos itens já não está disponível.' }, 400)
+        const byId = new Map(catalogItems.map(item => [item.id, item]))
+        orderLines = items.map(item => ({ item: byId.get(item.id), quantity: item.quantity }))
+        if (!isBurger && orderLines.some(line => line.item.stock < line.quantity)) return response({ error: 'A quantidade pedida excede o estoque disponível.' }, 409)
+        total = orderLines.reduce((sum, line) => sum + Number(line.item.price) * line.quantity, 0)
+        serviceName = orderLines.map(line => `${line.quantity}x ${line.item.name}`).join(', ')
         if (text(body.coupon, 32).toUpperCase() === 'PRIMEIRO10') total = Math.round(total * 0.9)
       } else {
         const serviceId = text(body.serviceId, 40)
@@ -289,17 +312,29 @@ export async function POST(request) {
         scheduledAt = appointment
       }
 
-      const [created] = await db.insert(bookings).values({
-        business_id: business.id,
-        customer,
-        phone: phone || null,
-        service: serviceName,
-        price: String(total),
-        scheduled_at: scheduledAt,
-        status: N[business.type]?.status[0] || 'Novo',
-        address: isBurger ? text(body.address, 300) || null : null,
-        payment: isBurger ? text(body.payment, 80) || null : null,
-      }).returning()
+      const createBooking = async tx => {
+        if (isProductOrder && !isBurger) {
+          for (const line of orderLines) {
+            const [updated] = await tx.update(products).set({ stock: sql`${products.stock} - ${line.quantity}` })
+              .where(and(eq(products.id, line.item.id), eq(products.business_id, business.id), eq(products.published, true), gte(products.stock, line.quantity)))
+              .returning({ id: products.id })
+            if (!updated) throw Object.assign(new Error('INSUFFICIENT_STOCK'), { code: 'INSUFFICIENT_STOCK' })
+          }
+        }
+        const [created] = await tx.insert(bookings).values({
+          business_id: business.id,
+          customer,
+          phone: phone || null,
+          service: serviceName,
+          price: String(total),
+          scheduled_at: scheduledAt,
+          status: N[business.type]?.status[0] || 'Novo',
+          address: isProductOrder ? address : null,
+          payment: isProductOrder ? text(body.payment, 80) || null : null,
+        }).returning()
+        return created
+      }
+      const created = isProductOrder ? await db.transaction(createBooking) : await createBooking(db)
       return response({ booking: created }, 201)
     }
 
@@ -479,8 +514,22 @@ export async function POST(request) {
       return response({ service: created }, 201)
     }
 
+    if (action === 'product-create') {
+      const name = text(body.name, 120)
+      const description = text(body.description, 1200)
+      const category = text(body.category, 80)
+      const price = Number(body.price)
+      const stock = Number(body.stock)
+      const imageUrl = text(body.imageUrl, 2048)
+      if (!name || !Number.isFinite(price) || price <= 0 || !Number.isSafeInteger(stock) || stock < 0 || stock > 1_000_000) return response({ error: 'Informe nome, preço e quantidade válida em estoque.' }, 400)
+      if (imageUrl && (!imageUrl.startsWith('https://') || !imageUrl.includes('.public.blob.vercel-storage.com/'))) return response({ error: 'A imagem precisa ser enviada pelo formulário seguro da loja.' }, 400)
+      const [created] = await db.insert(products).values({ business_id: business.id, name, description: description || null, category: category || null, price: String(price), stock, image_url: imageUrl || null, published: body.published !== false }).returning()
+      return response({ product: created }, 201)
+    }
+
     return response({ error: 'Ação não encontrada.' }, 404)
-  } catch {
+  } catch (error) {
+    if (error?.code === 'INSUFFICIENT_STOCK') return response({ error: 'O estoque mudou. Atualize o carrinho e tente novamente.' }, 409)
     return response({ error: 'Erro ao gravar os dados.' }, 500)
   }
 }
@@ -542,6 +591,20 @@ export async function PATCH(request) {
       return response({ ok: true })
     }
 
+    if (action === 'product-update') {
+      if (!validUuid(body.id)) return response({ error: 'Produto inválido.' }, 400)
+      const name = text(body.name, 120)
+      const price = Number(body.price)
+      const stock = Number(body.stock)
+      if (!name || !Number.isFinite(price) || price <= 0 || !Number.isSafeInteger(stock) || stock < 0 || stock > 1_000_000 || typeof body.published !== 'boolean') return response({ error: 'Revise o nome, preço, estoque e publicação.' }, 400)
+      const imageUrl = body.imageUrl === undefined ? undefined : text(body.imageUrl, 2048)
+      if (imageUrl && (!imageUrl.startsWith('https://') || !imageUrl.includes('.public.blob.vercel-storage.com/'))) return response({ error: 'A imagem precisa ser enviada pelo formulário seguro da loja.' }, 400)
+      const [updated] = await db.update(products).set({ name, price: String(price), stock, published: body.published, ...(imageUrl !== undefined ? { image_url: imageUrl || null } : {}) })
+        .where(and(eq(products.id, body.id), eq(products.business_id, business.id))).returning({ id: products.id })
+      if (!updated) return response({ error: 'Produto não encontrado.' }, 404)
+      return response({ ok: true })
+    }
+
     return response({ error: 'Ação não encontrada.' }, 404)
   } catch {
     return response({ error: 'Erro ao atualizar os dados.' }, 500)
@@ -564,10 +627,15 @@ export async function DELETE(request) {
       return response({ ok: true })
     }
 
-    if (action !== 'service' || !validUuid(id)) return response({ error: 'Ação inválida.' }, 400)
+    if (!validUuid(id) || !['service', 'product'].includes(action)) return response({ error: 'Ação inválida.' }, 400)
     const business = await businessForOwner(auth.user.id)
     if (!business) return response({ error: 'Negócio não encontrado.' }, 404)
-    await db.delete(services).where(and(eq(services.id, id), eq(services.business_id, business.id)))
+    if (action === 'product') {
+      const [deleted] = await db.delete(products).where(and(eq(products.id, id), eq(products.business_id, business.id))).returning({ id: products.id })
+      if (!deleted) return response({ error: 'Produto não encontrado.' }, 404)
+    } else {
+      await db.delete(services).where(and(eq(services.id, id), eq(services.business_id, business.id)))
+    }
     return response({ ok: true })
   } catch {
     return response({ error: 'Erro ao remover os dados.' }, 500)
