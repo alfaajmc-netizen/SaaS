@@ -102,7 +102,7 @@ export default function PublicMarketplace() {
           <a href="/signup" className="market-seller-button">Registar negócio</a>
         </section>
       </main>
-      <footer className="market-footer"><a href="/marketplace">UniBook</a><span>Catálogos públicos para clientes · Gestão reservada aos vendedores</span></footer>
+      <footer className="market-footer"><a href="/marketplace">UniBook</a><span>Catálogos públicos para clientes · Gestão reservada aos vendedores</span><nav aria-label="Políticas da plataforma"><a href="/politicas/termos-de-uso">Termos de uso</a><a href="/politicas/politica-de-privacidade">Privacidade</a><a href="/politicas/politica-de-reembolsos">Reembolsos</a></nav></footer>
     </div>
   )
 }

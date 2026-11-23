@@ -23,6 +23,11 @@ export default function AuthShell({ accent, kicker, headline, description, child
         </aside>
         <section className="auth-content" aria-label="Acesso à conta">
           <div className="auth-content-inner">{children}</div>
+          <nav className="auth-legal-links" aria-label="Políticas da plataforma">
+            <a href="/politicas/termos-de-uso">Termos de uso</a>
+            <a href="/politicas/politica-de-privacidade">Privacidade</a>
+            <a href="/politicas/politica-de-reembolsos">Reembolsos</a>
+          </nav>
         </section>
       </div>
     </main>
