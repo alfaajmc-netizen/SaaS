@@ -21,21 +21,21 @@ import {
   ChartTooltipContent,
 } from './ui/chart'
 import { kz } from '../lib/niches'
+import { countryByCode } from '../lib/countries'
 
 const periods = [7, 30, 90]
 const chartColors = ['var(--chart-1)', 'var(--chart-2)', 'var(--chart-3)', 'var(--chart-4)', 'var(--chart-5)']
-const currency = value => kz(value)
-const compactCurrency = value => new Intl.NumberFormat('pt-PT', {
-  notation: 'compact',
-  maximumFractionDigits: 1,
-}).format(value)
 
-function formatDate(date, period) {
-  if (period === 7) return date.toLocaleDateString('pt-PT', { weekday: 'short' }).replace(/\\.$/, '').slice(0, 3)
-  return date.toLocaleDateString('pt-PT', { day: '2-digit', month: 'short' })
+function formatDate(date, period, locale) {
+  if (period === 7) return date.toLocaleDateString(locale, { weekday: 'short' }).replace(/\.$/, '').slice(0, 3)
+  return date.toLocaleDateString(locale, { day: '2-digit', month: 'short' })
 }
 
-export default function DashboardAnalytics({ bookings, businessType, completedStatus }) {
+export default function DashboardAnalytics({ bookings, businessType, completedStatus, currency = 'AOA', country }) {
+  const locale = countryByCode[country]?.locale || 'pt-PT'
+  const formatCurrency = value => kz(value, currency, country)
+  const currencyDisplay = ['ARS', 'COP', 'CAD'].includes(currency) ? 'code' : 'symbol'
+  const compactCurrency = value => new Intl.NumberFormat(locale, { style: 'currency', currency, currencyDisplay, notation: 'compact', maximumFractionDigits: 1 }).format(value)
   const [period, setPeriod] = useState(7)
   const analytics = useMemo(() => {
     const today = new Date()
@@ -54,7 +54,7 @@ export default function DashboardAnalytics({ bookings, businessType, completedSt
     const trend = Array.from({ length: bucketCount }, (_, index) => {
       const date = new Date(start)
       date.setDate(start.getDate() + index * interval)
-      return { label: formatDate(date, period), revenue: 0, completed: 0 }
+      return { label: formatDate(date, period, locale), revenue: 0, completed: 0 }
     })
 
     for (const booking of completed) {
@@ -128,7 +128,7 @@ export default function DashboardAnalytics({ bookings, businessType, completedSt
       <div className="analytics-metrics">
         <article className="analytics-metric">
           <span>Faturação concluída</span>
-          <strong>{currency(analytics.revenue)}</strong>
+          <strong>{formatCurrency(analytics.revenue)}</strong>
           <small>no período selecionado</small>
         </article>
         <article className="analytics-metric">
@@ -143,7 +143,7 @@ export default function DashboardAnalytics({ bookings, businessType, completedSt
         </article>
         <article className="analytics-metric">
           <span>Valor médio</span>
-          <strong>{currency(analytics.averageTicket)}</strong>
+          <strong>{formatCurrency(analytics.averageTicket)}</strong>
           <small>por conclusão</small>
         </article>
       </div>
@@ -172,7 +172,7 @@ export default function DashboardAnalytics({ bookings, businessType, completedSt
               <YAxis yAxisId="revenue" tickLine={false} axisLine={false} width={42} tickFormatter={compactCurrency} />
               <YAxis yAxisId="completed" orientation="right" tickLine={false} axisLine={false} width={26} allowDecimals={false} />
               <ChartTooltip content={<ChartTooltipContent formatter={(value, name) => (
-                <span>{name === 'revenue' ? currency(Number(value)) : `${value} ${noun} concluídos`}</span>
+                <span>{name === 'revenue' ? formatCurrency(Number(value)) : `${value} ${noun} concluídos`}</span>
               )} />} />
               <Area yAxisId="revenue" type="monotone" dataKey="revenue" stroke="var(--color-revenue)" strokeWidth={2.5} fill="url(#revenueFill)" />
               <Line yAxisId="completed" type="monotone" dataKey="completed" stroke="var(--color-completed)" strokeWidth={2} dot={false} activeDot={{ r: 4 }} />
@@ -194,7 +194,7 @@ export default function DashboardAnalytics({ bookings, businessType, completedSt
                 <CartesianGrid horizontal={false} strokeDasharray="4 4" />
                 <XAxis type="number" domain={[0, Math.max(1, ...analytics.services.map(item => item.revenue)) * 1.35]} hide />
                 <YAxis type="category" dataKey="name" tickLine={false} axisLine={false} width={110} tickFormatter={value => value.length > 16 ? `${value.slice(0, 15)}…` : value} />
-                <ChartTooltip content={<ChartTooltipContent formatter={value => <span>{currency(Number(value))}</span>} />} />
+                <ChartTooltip content={<ChartTooltipContent formatter={value => <span>{formatCurrency(Number(value))}</span>} />} />
                 <Bar dataKey="revenue" fill="var(--color-revenue)" radius={[0, 5, 5, 0]} maxBarSize={28}>
                   <LabelList dataKey="revenue" position="right" formatter={compactCurrency} fontSize={10} />
                 </Bar>

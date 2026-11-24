@@ -7,7 +7,7 @@ import { kz } from '../lib/niches'
 
 const emptyProduct = { name: '', description: '', category: '', price: '', stock: '', imageUrl: '' }
 
-export default function ProductManager({ products, onRefresh }) {
+export default function ProductManager({ products, currency = 'AOA', country, onRefresh }) {
   const [form, setForm] = useState(emptyProduct)
   const [drafts, setDrafts] = useState({})
   const [busy, setBusy] = useState(false)
@@ -120,7 +120,7 @@ export default function ProductManager({ products, onRefresh }) {
         return <article className="card product-item" key={product.id}>
           <div className="product-item-image">{product.image_url ? <img src={product.image_url} alt={product.name} /> : <ImagePlus aria-hidden="true" />}</div>
           <div className="product-item-fields">
-            <div className="product-item-title"><div><strong>{product.name}</strong><span>{product.category || 'Sem categoria'} · {kz(product.price)}</span></div><label className="product-publish-toggle"><input type="checkbox" checked={Boolean(draft.published)} onChange={event => setDraft(product, 'published', event.target.checked)} /> Visível na loja</label></div>
+            <div className="product-item-title"><div><strong>{product.name}</strong><span>{product.category || 'Sem categoria'} · {kz(product.price, currency, country)}</span></div><label className="product-publish-toggle"><input type="checkbox" checked={Boolean(draft.published)} onChange={event => setDraft(product, 'published', event.target.checked)} /> Visível na loja</label></div>
             <div className="product-edit-grid">
               <label>Nome<input value={draft.name} maxLength={120} onChange={event => setDraft(product, 'name', event.target.value)} /></label>
               <label>Preço (Kz)<input type="number" min="1" step="1" value={draft.price} onChange={event => setDraft(product, 'price', event.target.value)} /></label>

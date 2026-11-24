@@ -102,8 +102,8 @@ function downloadPdf(invoice, business) {
       }
       pdf.text(descriptionLines, columns.description + 8, y)
       pdf.text(String(item.quantity), columns.quantity, y, { align: 'right' })
-      pdf.text(kz(item.unitPrice), columns.unit, y, { align: 'right' })
-      pdf.text(kz(item.total), columns.total - 8, y, { align: 'right' })
+      pdf.text(kz(item.unitPrice, business.currency, business.country), columns.unit, y, { align: 'right' })
+      pdf.text(kz(item.total, business.currency, business.country), columns.total - 8, y, { align: 'right' })
       y += rowHeight + 8
       pdf.setDrawColor(228, 232, 226)
       pdf.line(left, y - 4, right, y - 4)
@@ -118,7 +118,7 @@ function downloadPdf(invoice, business) {
     pdf.setFontSize(12)
     pdf.text('Total', columns.unit, y, { align: 'right' })
     pdf.setFontSize(16)
-    pdf.text(kz(invoice.total), columns.total - 8, y, { align: 'right' })
+    pdf.text(kz(invoice.total, business.currency, business.country), columns.total - 8, y, { align: 'right' })
     y += 26
 
     if (invoice.notes) {
@@ -217,7 +217,7 @@ export default function InvoicesPanel({ business, bookings = [] }) {
             <select value={form.bookingId} onChange={event => selectBooking(event.target.value)}>
               <option value="">Criar fatura manual</option>
               {bookings.filter(booking => !billedBookingIds.has(booking.id)).map(booking => (
-                <option key={booking.id} value={booking.id}>{booking.customer} · {booking.service || 'Pedido'} · {kz(booking.price)}</option>
+                <option key={booking.id} value={booking.id}>{booking.customer} · {booking.service || 'Pedido'} · {kz(booking.price, business.currency, business.country)}</option>
               ))}
             </select>
           </label>
@@ -271,7 +271,7 @@ export default function InvoicesPanel({ business, bookings = [] }) {
               <div className="invoice-item-copy">
                 <div className="invoice-item-title"><strong>{invoice.invoice_number}</strong><span className={`invoice-status${invoice.status === 'paid' ? ' invoice-status--paid' : ''}`}>{invoice.status === 'paid' ? 'Paga' : 'Emitida'}</span></div>
                 <p>{invoice.customer_name} · {formatDate(invoice.created_at)}{invoice.due_at ? ` · Vence ${formatDate(invoice.due_at)}` : ''}</p>
-                <strong>{kz(invoice.total)}</strong>
+                <strong>{kz(invoice.total, business.currency, business.country)}</strong>
               </div>
               <div className="invoice-actions">
                 <button type="button" className="g s" onClick={() => downloadPdf(invoice, business)}>Baixar PDF</button>
