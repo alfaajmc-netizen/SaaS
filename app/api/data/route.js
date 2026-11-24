@@ -5,6 +5,7 @@ import { db } from '@/lib/db'
 import { admins, bookings, businesses, businessNotifications, businessSubscriptions, invoices, plans, products, services, user as authUsers } from '@/lib/db/schema'
 import { syncStripeSubscription } from '@/lib/billing'
 import { N } from '@/lib/niches'
+import { COUNTRIES, currencyForCountry, isCurrencyAllowedForCountry } from '@/lib/countries'
 import { getStripe } from '@/lib/stripe'
 
 export const runtime = 'nodejs'
@@ -49,6 +50,8 @@ export async function GET(request) {
       const vendorRows = await db.select({
         id: businesses.id,
         slug: businesses.slug,
+        country: businesses.country,
+        currency: businesses.currency,
         type: businesses.type,
         name: businesses.name,
         city: businesses.city,
@@ -130,8 +133,9 @@ export async function GET(request) {
       const bookingId = checkoutSession.metadata.bookingId
       const [booking] = await db.select().from(bookings).where(eq(bookings.id, bookingId)).limit(1)
       if (!booking || checkoutSession.metadata?.businessId !== booking.business_id) return response({ error: 'Pedido não encontrado.' }, 404)
+      const [business] = await db.select({ currency: businesses.currency, country: businesses.country }).from(businesses).where(eq(businesses.id, booking.business_id)).limit(1)
       await db.update(bookings).set({ payment: 'Stripe · pago' }).where(eq(bookings.id, bookingId))
-      return response({ paid: true, booking: { id: booking.id, service: booking.service, price: booking.price } })
+      return response({ paid: true, booking: { id: booking.id, service: booking.service, price: booking.price, currency: business?.currency || 'AOA', country: business?.country || null } })
     }
 
     if (resource === 'business') {
@@ -139,19 +143,41 @@ export async function GET(request) {
       const [business] = await db.select({
         id: businesses.id,
         slug: businesses.slug,
+        country: businesses.country,
+        currency: businesses.currency,
         type: businesses.type,
         name: businesses.name,
         city: businesses.city,
         whatsapp: businesses.whatsapp,
         hours: businesses.hours,
+        stripe_account_id: businesses.stripe_account_id,
       }).from(businesses).where(and(eq(businesses.slug, slug), eq(businesses.status, 'active'))).limit(1)
       if (!business) return response({ business: null, services: [] })
+      let stripePaymentsReady = false
+      if (business.stripe_account_id) {
+        try {
+          const connectedAccount = await getStripe().accounts.retrieve(business.stripe_account_id)
+          stripePaymentsReady = Boolean(connectedAccount.charges_enabled && connectedAccount.payouts_enabled)
+        } catch {
+          stripePaymentsReady = false
+        }
+      }
+      const { stripe_account_id: _, ...publicBusiness } = business
       const [serviceRows, productRows] = await Promise.all([
         db.select({ id: services.id, business_id: services.business_id, name: services.name, price: services.price, duration: services.duration })
           .from(services).where(eq(services.business_id, business.id)).orderBy(asc(services.name)),
         db.select().from(products).where(and(eq(products.business_id, business.id), eq(products.published, true))).orderBy(desc(products.created_at)),
       ])
-      return response({ business, services: serviceRows, products: productRows })
+      return response({ business: { ...publicBusiness, stripe_payments_ready: stripePaymentsReady }, services: serviceRows, products: productRows })
+    }
+
+    if (resource === 'connect-status') {
+      const authenticated = await currentUser(request)
+      if (!authenticated) return response({ error: 'Sessão expirada. Entre novamente.' }, 401)
+      const business = await businessForOwner(authenticated.user.id)
+      if (!business || !business.stripe_account_id) return response({ connected: false, detailsSubmitted: false, payoutsEnabled: false })
+      const account = await getStripe().accounts.retrieve(business.stripe_account_id)
+      return response({ connected: true, detailsSubmitted: account.details_submitted, payoutsEnabled: account.payouts_enabled, chargesEnabled: account.charges_enabled })
     }
 
     if (resource === 'invoices') {
@@ -250,6 +276,9 @@ export async function POST(request) {
       if (!process.env.STRIPE_SECRET_KEY) return response({ error: 'Stripe está conectado, mas a chave segura ainda não está disponível para o checkout.' }, 503)
       const [business] = await db.select().from(businesses).where(eq(businesses.id, businessId)).limit(1)
       if (!business || business.status !== 'active' || business.type !== 'hamburgueria') return response({ error: 'Esta opção de pagamento está disponível para negócios ativos de hamburgueria.' }, 400)
+      if (!business.stripe_account_id) return response({ error: 'O vendedor ainda precisa concluir a configuração dos pagamentos Stripe.' }, 409)
+      const connectedAccount = await getStripe().accounts.retrieve(business.stripe_account_id)
+      if (!connectedAccount.charges_enabled || !connectedAccount.payouts_enabled) return response({ error: 'O vendedor ainda está a concluir a verificação da conta Stripe.' }, 409)
       const ids = [...new Set(items.map(item => item.id))]
       const menuItems = await db.select().from(services).where(and(eq(services.business_id, business.id), inArray(services.id, ids)))
       if (menuItems.length !== ids.length) return response({ error: 'Um dos itens já não está disponível.' }, 400)
@@ -268,11 +297,12 @@ export async function POST(request) {
         ui_mode: 'hosted_page',
         mode: 'payment',
         line_items: [{
-          price_data: { currency: 'aoa', product_data: { name: `Pedido em ${business.name}`, description: serviceName.slice(0, 500) }, unit_amount: Math.round(total * 100) },
+          price_data: { currency: business.currency.toLowerCase(), product_data: { name: `Pedido em ${business.name}`, description: serviceName.slice(0, 500) }, unit_amount: Math.round(total * 100) },
           quantity: 1,
         }],
         customer_email: email || undefined,
         client_reference_id: booking.id,
+        payment_intent_data: { transfer_data: { destination: business.stripe_account_id } },
         metadata: { bookingId: booking.id, businessId: business.id },
         success_url: `${new URL(request.url).origin}/checkout/success?session_id={CHECKOUT_SESSION_ID}&business=${encodeURIComponent(business.slug)}`,
         cancel_url: `${new URL(request.url).origin}/b/${business.slug}?payment=cancelled`,
@@ -394,7 +424,9 @@ export async function POST(request) {
     if (action === 'signup-business') {
       const name = text(body.name, 100)
       const type = text(body.type, 40)
-      if (!name || !N[type] || !body.email) return response({ error: 'Dados do negócio inválidos.' }, 400)
+      const country = text(body.country, 2).toUpperCase()
+      const currency = text(body.currency, 3).toUpperCase()
+      if (!name || !N[type] || !body.email || !currencyForCountry(country) || !isCurrencyAllowedForCountry(country, currency)) return response({ error: 'Informe um país e uma moeda válidos para o negócio.' }, 400)
       const city = text(body.city, 100)
       const whatsapp = text(body.whatsapp, 40).replace(/\D/g, '')
       const hours = text(body.hours, 100)
@@ -402,7 +434,7 @@ export async function POST(request) {
       const slug = `${baseSlug}-${crypto.randomUUID().slice(0, 5)}`
       const [plan] = await db.select({ id: plans.id }).from(plans).where(eq(plans.active, true)).orderBy(asc(plans.price)).limit(1)
       const createdBusiness = await db.transaction(async tx => {
-        const [business] = await tx.insert(businesses).values({ owner: auth.user.id, slug, type, name, city: city || null, whatsapp: whatsapp || null, hours: hours || null, plan_id: plan?.id || null }).returning()
+        const [business] = await tx.insert(businesses).values({ owner: auth.user.id, slug, type, name, country, currency, city: city || null, whatsapp: whatsapp || null, hours: hours || null, plan_id: plan?.id || null }).returning()
         await tx.insert(services).values(N[type].svc.map(item => ({ business_id: business.id, name: item[0], price: String(item[1]), duration: item[2] })))
         return business
       })
@@ -412,6 +444,41 @@ export async function POST(request) {
     const business = await businessForOwner(auth.user.id)
     if (!business) return response({ error: 'Negócio não encontrado.' }, 404)
     if (business.status === 'blocked') return response({ error: 'A conta está bloqueada. Consulte as notificações no painel.' }, 403)
+
+    if (action === 'connect-onboarding') {
+      const country = text(business.country, 2).toUpperCase()
+      if (!COUNTRIES.some(item => item.code === country)) return response({ error: 'Atualize o país do negócio antes de configurar pagamentos.' }, 409)
+      const stripe = getStripe()
+      let accountId = business.stripe_account_id
+      if (accountId) {
+        const account = await stripe.accounts.retrieve(accountId)
+        if (account.country !== country) return response({ error: 'O país da conta Stripe não corresponde ao país do negócio.' }, 409)
+      } else {
+        const account = await stripe.accounts.create({
+          type: 'express',
+          country,
+          email: auth.user.email,
+          capabilities: { card_payments: { requested: true }, transfers: { requested: true } },
+        }, { idempotencyKey: `connect-account-${business.id}` })
+        accountId = account.id
+        await db.update(businesses).set({ stripe_account_id: accountId })
+          .where(and(eq(businesses.id, business.id), eq(businesses.owner, auth.user.id)))
+      }
+      const origin = request.headers.get('origin') || new URL(request.url).origin
+      const link = await stripe.accountLinks.create({
+        account: accountId,
+        refresh_url: `${origin}/dashboard?connect=refresh`,
+        return_url: `${origin}/dashboard?connect=complete`,
+        type: 'account_onboarding',
+      })
+      return response({ url: link.url }, 201)
+    }
+
+    if (action === 'connect-dashboard') {
+      if (!business.stripe_account_id) return response({ error: 'Configura a tua conta Stripe primeiro.' }, 409)
+      const loginLink = await getStripe().accounts.createLoginLink(business.stripe_account_id)
+      return response({ url: loginLink.url }, 201)
+    }
 
     if (action === 'plan-checkout') {
       const planId = text(body.planId, 40)
@@ -450,7 +517,7 @@ export async function POST(request) {
         customer_email: auth.user.email,
         line_items: [{
           price_data: {
-            currency: 'aoa',
+            currency: business.currency.toLowerCase(),
             product_data: { name: `UniBook ${plan.name}`, description: `Plano mensal para ${business.name}` },
             unit_amount: Math.round(amount * 100),
             recurring: { interval: 'month' },
@@ -536,7 +603,7 @@ export async function POST(request) {
         items: lineItems.map(item => ({ ...item, total: Math.round(item.quantity * item.unitPrice * 100) / 100 })),
         subtotal: String(total),
         total: String(total),
-        currency: 'AOA',
+        currency: business.currency || 'AOA',
         status: 'issued',
         due_at: dueAt,
         notes: notes || null,

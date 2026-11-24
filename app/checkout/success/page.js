@@ -16,7 +16,7 @@ function CheckoutResult() {
 
   return <main className="wrap">
     <div className="card" style={{ maxWidth: 520, margin: '10vh auto', textAlign: 'center' }}>
-      {error ? <><h1>Não foi possível confirmar o pagamento</h1><p>{error.message}</p></> : data?.paid ? <><h1>Pagamento confirmado</h1><p>O pedido foi registado e o pagamento verificado pelo Stripe.</p><p>{data.booking.service} · {kz(data.booking.price)}</p><a className="btn" href={businessSlug ? `/b/${encodeURIComponent(businessSlug)}` : '/'}>Voltar ao negócio</a></> : <><h1>A confirmar pagamento…</h1><p>Estamos a verificar a sessão segura do Stripe.</p></>}
+      {error ? <><h1>Não foi possível confirmar o pagamento</h1><p>{error.message}</p></> : data?.paid ? <><h1>Pagamento confirmado</h1><p>O pedido foi registado e o pagamento verificado pelo Stripe.</p><p>{data.booking.service} · {kz(data.booking.price, data.booking.currency, data.booking.country)}</p><a className="btn" href={businessSlug ? `/b/${encodeURIComponent(businessSlug)}` : '/'}>Voltar ao negócio</a></> : <><h1>A confirmar pagamento…</h1><p>Estamos a verificar a sessão segura do Stripe.</p></>}
     </div>
   </main>
 }

@@ -95,7 +95,7 @@ export default function BillingPanel({ business, plans = [], subscription, onRef
                 <h4>{plan.name}</h4>
                 {current && <span className="billing-current-badge">Plano atual</span>}
               </div>
-              <p className="billing-price">{Number(plan.price) === 0 ? 'Grátis' : <>{kz(plan.price)}<small> / mês</small></>}</p>
+              <p className="billing-price">{Number(plan.price) === 0 ? 'Grátis' : <>{kz(plan.price, business.currency, business.country)}<small> / mês</small></>}</p>
               {Number(plan.trial_days) > 0 && <p className="billing-trial">{plan.trial_days} dias de teste em novas assinaturas</p>}
               {features.length > 0 && <ul>{features.map((feature, index) => <li key={`${plan.id}-${index}`}>{feature}</li>)}</ul>}
               <button

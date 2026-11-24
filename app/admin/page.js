@@ -23,7 +23,17 @@ export default function Admin() {
   const B = data.businesses || [], K = data.bookings || [], P = data.plans || []
   const type = Object.fromEntries(B.map(b => [b.id, b.type])), plan = Object.fromEntries(P.map(p => [p.id, p]))
   const st = {}; K.forEach(r => { const s = st[r.business_id] ||= { n: 0, rev: 0 }; s.n++; if (r.status === done(type[r.business_id] || 'barbearia')) s.rev += Number(r.price) })
-  const mrr = B.reduce((sum, business) => sum + (Number(plan[business.plan_id]?.price) || 0), 0), vol = Object.values(st).reduce((sum, item) => sum + item.rev, 0)
+  const totalsByCurrency = entries => {
+    const totals = new Map()
+    for (const entry of entries) {
+      const currency = entry.currency || 'AOA'
+      const current = totals.get(currency) || { amount: 0, country: entry.country }
+      totals.set(currency, { amount: current.amount + entry.amount, country: current.country || entry.country })
+    }
+    return [...totals].map(([currency, total]) => kz(total.amount, currency, total.country)).join(' · ') || kz(0)
+  }
+  const mrr = totalsByCurrency(B.map(business => ({ currency: business.currency, country: business.country, amount: Number(plan[business.plan_id]?.price) || 0 })))
+  const vol = totalsByCurrency(B.map(business => ({ ...business, amount: st[business.id]?.rev || 0 })))
   const days = [...Array(14)].map((_, i) => { const d = new Date(); d.setDate(d.getDate() - 13 + i); return [d.getDate(), B.filter(b => dkey(b.created_at) === d.toDateString()).length, K.filter(r => dkey(r.created_at) === d.toDateString()).length] })
   const mx = Math.max(1, ...days.map(d => d[2])), w7 = Date.now() - 7 * 864e5
   const update = async (path, options) => { setErr(''); try { await apiRequest(path, options); await mutate() } catch (failure) { setErr(failure.message) } }
@@ -63,13 +73,13 @@ export default function Admin() {
     <div className="tabs">{[['geral', 'Visão geral'], ['neg', 'Negócios'], ['policy', 'Política'], ['unpaid', `Sem pagamento (${unpaid.length})`], ['pl', 'Planos']].map(([i, l]) => <button key={i} className={tab === i ? 'on' : ''} onClick={() => setTab(i)}>{l}</button>)}</div>
     {tab === 'geral' && <><div className="k">
       <div><small>Negócios</small><b>{B.length}</b></div><div><small>Novos (7 dias)</small><b>{B.filter(b => +new Date(b.created_at) > w7).length}</b></div>
-      <div><small>Receita mensal (MRR)</small><b>{kz(mrr)}</b></div><div><small>Marcações/pedidos</small><b>{K.length}</b></div>
-      <div><small>Volume dos clientes</small><b>{kz(vol)}</b></div><div><small>Com plano pago</small><b>{B.filter(b => Number(plan[b.plan_id]?.price) > 0).length}</b></div><div><small>Sem pagamento ativo</small><b>{unpaid.length}</b></div>
+      <div><small>Receita mensal (MRR)</small><b>{mrr}</b></div><div><small>Marcações/pedidos</small><b>{K.length}</b></div>
+      <div><small>Volume dos clientes</small><b>{vol}</b></div><div><small>Com plano pago</small><b>{B.filter(b => Number(plan[b.plan_id]?.price) > 0).length}</b></div><div><small>Sem pagamento ativo</small><b>{unpaid.length}</b></div>
       {Object.entries(N).map(([k, v]) => <div key={k}><small>{v.name}</small><b>{B.filter(b => b.type === k).length}</b></div>)}</div>
       <div className="card"><h3>Marcações por dia (14 dias)</h3><div style={{ display: 'flex', alignItems: 'flex-end', gap: 4, height: 110 }}>{days.map(([d, , count], i) => <div key={i} style={{ flex: 1, textAlign: 'center', fontSize: 10 }}><div title={String(count)} style={{ height: Math.max(3, count / mx * 80), background: 'var(--ac)', borderRadius: '5px 5px 0 0' }} />{d}</div>)}</div></div>
       <div className="card"><h3>Novos negócios por dia</h3>{days.map(([d, count], i) => count ? <span key={i} style={{ marginRight: 10 }}>dia {d}: <b>{count}</b></span> : null)}{!days.some(d => d[1]) && <span style={{ color: 'var(--mu)' }}>Nenhum nos últimos 14 dias.</span>}</div></>}
     {tab === 'neg' && <div className="card"><label>Pesquisar negócio, cidade ou nicho<input value={q} onChange={e => setQ(e.target.value)} /></label>
-      {list.map(b => { const stats = st[b.id] || { n: 0, rev: 0 }; return <div className="row" key={b.id}><div><b>{N[b.type]?.name} · {b.name}</b><small>{b.city} · criado {new Date(b.created_at).toLocaleDateString('pt-PT')} · {stats.n} registos · {kz(stats.rev)} · <a href={`/b/${b.slug}`} target="_blank" rel="noreferrer">página</a></small></div>
+      {list.map(b => { const stats = st[b.id] || { n: 0, rev: 0 }; return <div className="row" key={b.id}><div><b>{N[b.type]?.name} · {b.name}</b><small>{b.city} · {b.country || 'país antigo'} · {b.currency || 'AOA'} · criado {new Date(b.created_at).toLocaleDateString('pt-PT')} · {stats.n} registos · {kz(stats.rev, b.currency, b.country)} · <a href={`/b/${b.slug}`} target="_blank" rel="noreferrer">página</a></small></div>
         <select aria-label={`Plano de ${b.name}`} value={b.plan_id || ''} onChange={e => chPlan(b.id, e.target.value)}><option value="">Sem plano</option>{P.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}</select></div> })}</div>}
     {tab === 'policy' && <><div className="card"><h3>Política da plataforma</h3><p>Registe a infração e envie uma advertência ao vendedor antes de aplicar bloqueio ou eliminação permanente. O vendedor recebe a notificação no painel.</p></div>
       {B.map(b => <div className="card" key={b.id}><div className="row"><div><b>{N[b.type]?.name} · {b.name}</b><small>{b.owner_email || 'Email indisponível'} · {b.policy_warning_count || 0} advertências · Estado: {b.status === 'blocked' ? 'bloqueado' : 'ativo'}</small>{b.policy_reason && <small>Motivo do bloqueio: {b.policy_reason}</small>}</div></div>

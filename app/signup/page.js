@@ -7,6 +7,7 @@ import AuthShell from '../../components/auth-shell'
 import { authClient } from '../../lib/auth-client'
 import { apiRequest, jsonBody } from '../../lib/api'
 import { N } from '../../lib/niches'
+import { COUNTRIES, currencyForCountry, isCurrencyAllowedForCountry } from '../../lib/countries'
 
 const nicheIcons = {
   barbearia: Scissors,
@@ -31,6 +32,10 @@ export default function Signup() {
   async function submit(event) {
     event.preventDefault()
     setError('')
+    if (!currencyForCountry(form.country) || !isCurrencyAllowedForCountry(form.country, form.currency)) {
+      setError('Seleciona o país e a moeda da vitrine.')
+      return
+    }
     if ((form.password || '').length < 8) {
       setError('A palavra-passe deve ter pelo menos 8 caracteres.')
       return
@@ -52,6 +57,8 @@ export default function Signup() {
           name: form.name,
           email: form.email,
           type,
+          country: form.country,
+          currency: form.currency,
           city: form.city,
           whatsapp: form.whatsapp,
           hours: form.hours,
@@ -101,6 +108,24 @@ export default function Signup() {
         <div className="auth-field">
           <label htmlFor="signup-name">Nome do negócio</label>
           <div className="auth-input-wrap"><Store aria-hidden="true" /><input id="signup-name" autoComplete="organization" placeholder="Ex.: Barbearia Central" value={form.name || ''} onChange={set('name')} required /></div>
+        </div>
+        <div className="auth-field">
+          <label htmlFor="signup-country">País do negócio</label>
+          <div className="auth-input-wrap"><MapPin aria-hidden="true" /><select id="signup-country" autoComplete="country" value={form.country || ''} onChange={event => {
+            const country = event.target.value
+            setForm(current => ({ ...current, country, currency: currencyForCountry(country) }))
+          }} required>
+            <option value="" disabled>Seleciona o teu país</option>
+            {COUNTRIES.map(country => <option key={country.code} value={country.code}>{country.name} · {country.currency}</option>)}
+          </select></div>
+          {form.country && <>
+            <label htmlFor="signup-currency">Moeda da vitrine</label>
+            <div className="auth-input-wrap"><select id="signup-currency" value={form.currency || currencyForCountry(form.country)} onChange={set('currency')}>
+              <option value={currencyForCountry(form.country)}>{currencyForCountry(form.country)} · moeda local</option>
+              {currencyForCountry(form.country) !== 'USD' && <option value="USD">USD · dólar americano</option>}
+            </select></div>
+            <small className="auth-country-hint">Esta será a moeda mostrada aos clientes e usada nos pagamentos.</small>
+          </>}
         </div>
         <div className="auth-fields-row">
           <div className="auth-field">
