@@ -14,7 +14,7 @@ export default function Pub() {
   if (!isLoading && !b) return <div className="wrap"><h2>Página não encontrada</h2></div>
   if (!b) return <div className="wrap">A carregar…</div>
   const C = N[b.type], burger = b.type === 'hamburgueria', ecommerce = b.type === 'ecommerce', set = k => e => { setF({ ...f, [k]: e.target.value }); setRequestId('') }
-  const money = value => money(value, b.currency, b.country)
+  const money = value => kz(value, b.currency, b.country)
   let total = (ecommerce ? products : sv).reduce((sum, product) => sum + (cart[product.id] || 0) * Number(product.price), 0)
   if ((f.coupon || '').trim().toUpperCase() === 'PRIMEIRO10') total = Math.round(total * 0.9)
 
