@@ -31,7 +31,7 @@ export default function Dash() {
   if (isLoading) return <div className="wrap">A carregar…</div>
   if (!b) return <div className="wrap"><div className="card">{error?.status === 401 ? 'A abrir sessão…' : 'Não foi possível carregar o negócio.'}</div></div>
   const C = N[b.type], D = done(b.type), td = new Date().toDateString(), tb = bk.filter(r => new Date(r.scheduled_at).toDateString() === td)
-  const money = value => money(value, b.currency, b.country)
+  const money = value => kz(value, b.currency, b.country)
   const link = typeof window !== 'undefined' ? `${location.origin}/b/${b.slug}` : ''
   const clients = Object.values(bk.reduce((m, r) => { const c = m[r.phone || r.customer] ||= { n: r.customer, p: r.phone, v: 0, f: 0 }; r.status === D && c.v++; r.status === 'Faltou' && c.f++; return m }, {}))
   const visibleBookings = bk.filter(r => !day || new Date(r.scheduled_at).toLocaleDateString('en-CA') === day)
