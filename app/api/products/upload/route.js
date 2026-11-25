@@ -21,9 +21,10 @@ export async function POST(request) {
   if (!session?.user) return NextResponse.json({ error: 'Inicie sessão para enviar imagens.' }, { status: 401 })
 
   try {
-    const [business] = await db.select({ id: businesses.id })
+    const [business] = await db.select({ id: businesses.id, status: businesses.status })
       .from(businesses).where(eq(businesses.owner, session.user.id)).limit(1)
     if (!business) return NextResponse.json({ error: 'Crie um negócio antes de enviar imagens.' }, { status: 403 })
+    if (business.status === 'blocked') return NextResponse.json({ error: 'A conta está bloqueada.' }, { status: 403 })
 
     const formData = await request.formData()
     const file = formData.get('file')
@@ -36,7 +37,8 @@ export async function POST(request) {
     const bytes = Buffer.from(await file.arrayBuffer())
     if (!type.matches(bytes)) return NextResponse.json({ error: 'O conteúdo do ficheiro não corresponde a uma imagem válida.' }, { status: 400 })
 
-    const blob = await put(`products/${business.id}/${crypto.randomUUID()}.${type.extension}`, file, {
+    const target = formData.get('target') === 'service' ? 'services' : 'products'
+    const blob = await put(`${target}/${business.id}/${crypto.randomUUID()}.${type.extension}`, file, {
       access: 'public',
       contentType: file.type,
       addRandomSuffix: false,

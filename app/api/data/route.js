@@ -66,6 +66,8 @@ export async function GET(request) {
         name: services.name,
         price: services.price,
         duration: services.duration,
+        description: services.description,
+        image_url: services.image_url,
       }).from(services)
         .where(inArray(services.business_id, vendorRows.map(vendor => vendor.id)))
         .orderBy(asc(services.name))
@@ -164,7 +166,7 @@ export async function GET(request) {
       }
       const { stripe_account_id: _, ...publicBusiness } = business
       const [serviceRows, productRows] = await Promise.all([
-        db.select({ id: services.id, business_id: services.business_id, name: services.name, price: services.price, duration: services.duration })
+        db.select({ id: services.id, business_id: services.business_id, name: services.name, price: services.price, duration: services.duration, description: services.description, image_url: services.image_url })
           .from(services).where(eq(services.business_id, business.id)).orderBy(asc(services.name)),
         db.select().from(products).where(and(eq(products.business_id, business.id), eq(products.published, true))).orderBy(desc(products.created_at)),
       ])
@@ -625,10 +627,11 @@ export async function POST(request) {
 
     if (action === 'owner-service') {
       const name = text(body.name, 100)
+      const description = text(body.description, 1200)
       const price = Number(body.price)
       const duration = Number(body.duration || 0)
       if (!name || !Number.isFinite(price) || price < 0 || !Number.isInteger(duration) || duration < 0 || duration > 720) return response({ error: 'Revise o nome, preço e duração do serviço.' }, 400)
-      const [created] = await db.insert(services).values({ business_id: business.id, name, price: String(price), duration }).returning()
+      const [created] = await db.insert(services).values({ business_id: business.id, name, description: description || null, price: String(price), duration }).returning()
       return response({ service: created }, 201)
     }
 
@@ -720,6 +723,18 @@ export async function PATCH(request) {
       if (!booking) return response({ error: 'Marcação ou pedido não encontrado.' }, 404)
       if (booking.payment?.startsWith('Stripe · pendente')) return response({ error: 'Este pedido ainda aguarda confirmação do pagamento.' }, 409)
       await db.update(bookings).set({ status }).where(and(eq(bookings.id, body.id), eq(bookings.business_id, business.id)))
+      return response({ ok: true })
+    }
+
+    if (action === 'service-details') {
+      const description = text(body.description, 1200)
+      const imageUrl = text(body.imageUrl, 2048)
+      const price = Number(body.price)
+      if (!validUuid(body.id) || !Number.isFinite(price) || price < 0) return response({ error: 'Revise o preço e o serviço.' }, 400)
+      if (imageUrl && (!imageUrl.startsWith('https://') || !imageUrl.includes('.public.blob.vercel-storage.com/'))) return response({ error: 'A foto precisa ser enviada ou gerada pela plataforma.' }, 400)
+      const [updated] = await db.update(services).set({ description: description || null, image_url: imageUrl || null, price: String(price) })
+        .where(and(eq(services.id, body.id), eq(services.business_id, business.id))).returning({ id: services.id })
+      if (!updated) return response({ error: 'Serviço não encontrado.' }, 404)
       return response({ ok: true })
     }
 

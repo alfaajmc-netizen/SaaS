@@ -3,6 +3,7 @@ import { useState } from 'react'
 import useSWR from 'swr'
 import { apiRequest, jsonBody } from '../../lib/api'
 import { N, done, kz } from '../../lib/niches'
+import AdminWhatsAppContacts from '../../components/admin-whatsapp-contacts'
 
 const dkey = value => new Date(value).toDateString()
 async function loadAdmin(path) {
@@ -100,14 +101,9 @@ export default function Admin() {
         <label style={{ flex: '1 1 150px' }}>Cidade<select value={mapCity} onChange={event => setMapCity(event.target.value)}><option value="">Todas as cidades</option>{mapCities.map(city => <option key={city} value={city}>{city}</option>)}</select></label>
       </div>
       <p role="status">{mapList.length} de {mapLocations.length} empresas com localização</p>
-      {mapList.length ? mapList.map(b => {
-        const mapsQuery = encodeURIComponent([b.name, b.city, b.country].filter(Boolean).join(', '))
-        return <div className="row" key={b.id} style={{ borderTop: '1px solid var(--bd)', padding: '12px 0' }}>
-          <div><b>{N[b.type]?.name || b.type} · {b.name}</b><small>{[b.city, b.country].filter(Boolean).join(' · ')}</small></div>
-          <a className="btn g s" href={`https://www.google.com/maps/search/?api=1&query=${mapsQuery}`} target="_blank" rel="noopener noreferrer" aria-label={`Abrir ${b.name} no Google Maps`}>Abrir no Maps</a>
-        </div>
-      }) : <p>Não há empresas que correspondam aos filtros. Empresas sem cidade e país não podem ser pesquisadas no mapa.</p>}
-    </div></>}
+      </div>
+      <AdminWhatsAppContacts businesses={mapList} allBusinesses={mapLocations} />
+    </>}
     {tab === 'policy' && <><div className="card"><h3>Política da plataforma</h3><p>Registe a infração e envie uma advertência ao vendedor antes de aplicar bloqueio ou eliminação permanente. O vendedor recebe a notificação no painel.</p></div>
       {B.map(b => <div className="card" key={b.id}><div className="row"><div><b>{N[b.type]?.name} · {b.name}</b><small>{b.owner_email || 'Email indisponível'} · {b.policy_warning_count || 0} advertências · Estado: {b.status === 'blocked' ? 'bloqueado' : 'ativo'}</small>{b.policy_reason && <small>Motivo do bloqueio: {b.policy_reason}</small>}</div></div>
         <label htmlFor={`policy-${b.id}`}>Descrição da infração<textarea id={`policy-${b.id}`} rows={3} maxLength={1000} value={policyMessages[b.id] || ''} onChange={event => setPolicyMessages(current => ({ ...current, [b.id]: event.target.value }))} placeholder="Descreva claramente a violação e o que o vendedor deve corrigir." /></label>
