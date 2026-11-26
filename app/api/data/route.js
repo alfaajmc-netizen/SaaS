@@ -428,19 +428,28 @@ export async function POST(request) {
       const type = text(body.type, 40)
       const country = text(body.country, 2).toUpperCase()
       const currency = text(body.currency, 3).toUpperCase()
-      if (!name || !N[type] || !body.email || !currencyForCountry(country) || !isCurrencyAllowedForCountry(country, currency)) return response({ error: 'Informe um país e uma moeda válidos para o negócio.' }, 400)
+      if (!name || !N[type] || !currencyForCountry(country) || !isCurrencyAllowedForCountry(country, currency)) return response({ error: 'Informe um país e uma moeda válidos para o negócio.' }, 400)
       const city = text(body.city, 100)
       const whatsapp = text(body.whatsapp, 40).replace(/\D/g, '')
       const hours = text(body.hours, 100)
       const baseSlug = name.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'negocio'
       const slug = `${baseSlug}-${crypto.randomUUID().slice(0, 5)}`
       const [plan] = await db.select({ id: plans.id }).from(plans).where(eq(plans.active, true)).orderBy(asc(plans.price)).limit(1)
+      let alreadyExists = false
       const createdBusiness = await db.transaction(async tx => {
+        const [existing] = await tx.select().from(businesses).where(eq(businesses.owner, auth.user.id)).limit(1)
+        if (existing) {
+          alreadyExists = true
+          return existing
+        }
         const [business] = await tx.insert(businesses).values({ owner: auth.user.id, slug, type, name, country, currency, city: city || null, whatsapp: whatsapp || null, hours: hours || null, plan_id: plan?.id || null }).returning()
-        await tx.insert(services).values(N[type].svc.map(item => ({ business_id: business.id, name: item[0], price: String(item[1]), duration: item[2] })))
+        const defaultServices = N[type].svc
+        if (defaultServices.length) {
+          await tx.insert(services).values(defaultServices.map(item => ({ business_id: business.id, name: item[0], price: String(item[1]), duration: item[2] })))
+        }
         return business
       })
-      return response({ business: createdBusiness }, 201)
+      return response({ business: createdBusiness }, alreadyExists ? 200 : 201)
     }
 
     const business = await businessForOwner(auth.user.id)

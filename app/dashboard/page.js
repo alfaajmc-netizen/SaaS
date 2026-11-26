@@ -11,6 +11,7 @@ import ProductManager from '../../components/product-manager'
 import ServiceManager from '../../components/service-manager'
 import DashboardAnalytics from '../../components/dashboard-analytics'
 import StripeConnectPanel from '../../components/stripe-connect-panel'
+import BusinessSetup from '../../components/business-setup'
 
 async function loadDashboard(path) {
   try {
@@ -30,7 +31,10 @@ export default function Dash() {
   }, [])
   const b = data?.business, bk = data?.bookings || [], sv = data?.services || [], products = data?.products || [], notifications = data?.notifications || []
   if (isLoading) return <div className="wrap">A carregar…</div>
-  if (!b) return <div className="wrap"><div className="card">{error?.status === 401 ? 'A abrir sessão…' : 'Não foi possível carregar o negócio.'}</div></div>
+  if (!b) {
+    if (error) return <div className="wrap"><section className="card" role="alert"><h2>Não foi possível abrir o painel</h2><p>{error.message || 'Verifica a ligação e tenta novamente.'}</p><button type="button" className="g" onClick={() => mutate()}>Tentar novamente</button></section></div>
+    return <BusinessSetup onCreated={() => mutate()} />
+  }
   const C = N[b.type], D = done(b.type), td = new Date().toDateString(), tb = bk.filter(r => new Date(r.scheduled_at).toDateString() === td)
   const money = value => kz(value, b.currency, b.country)
   const link = typeof window !== 'undefined' ? `${location.origin}/b/${b.slug}` : ''
