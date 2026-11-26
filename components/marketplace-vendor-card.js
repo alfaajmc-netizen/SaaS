@@ -35,7 +35,7 @@ export default function MarketplaceVendorCard({ vendor }) {
         <ul className="vendor-listings">
           {services.slice(0, 3).map(service => (
             <li key={service.id}>
-              <span className="vendor-listing-name">{isEcommerce && service.image_url && <img className="vendor-product-thumb" src={service.image_url} alt="" loading="lazy" />}{service.name}</span>
+              <span className="vendor-listing-name">{service.image_url && <img className="vendor-product-thumb" src={service.image_url} alt="" loading="lazy" />}<span style={{ display: 'grid', minWidth: 0 }}><span>{service.name}</span>{!isEcommerce && service.description && <small style={{ color: 'var(--market-muted)' }}>{service.description}</small>}</span></span>
               <span className="vendor-listing-price">{kz(service.price, vendor.currency, vendor.country)}</span>
             </li>
           ))}

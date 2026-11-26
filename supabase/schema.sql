@@ -7,7 +7,8 @@ create table businesses(
 create table services(
   id uuid primary key default gen_random_uuid(),
   business_id uuid references businesses on delete cascade not null,
-  name text not null, price numeric default 0, duration int default 0);
+  name text not null, price numeric default 0, duration int default 0,
+  description text, image_url text);
 create table bookings(
   id uuid primary key default gen_random_uuid(),
   business_id uuid references businesses on delete cascade not null,

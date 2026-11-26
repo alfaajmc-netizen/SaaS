@@ -8,8 +8,10 @@ import BillingPanel from '../../components/billing-panel'
 import CheckoutReturnStatus from '../../components/checkout-return-status'
 import InvoicesPanel from '../../components/invoices-panel'
 import ProductManager from '../../components/product-manager'
+import ServiceManager from '../../components/service-manager'
 import DashboardAnalytics from '../../components/dashboard-analytics'
 import StripeConnectPanel from '../../components/stripe-connect-panel'
+import BusinessSetup from '../../components/business-setup'
 
 async function loadDashboard(path) {
   try {
@@ -21,7 +23,7 @@ async function loadDashboard(path) {
 }
 
 export default function Dash() {
-  const [tab, setTab] = useState('hoje'), [n, setNew] = useState({}), [ns, setNs] = useState({}), [day, setDay] = useState(''), [err, setErr] = useState('')
+  const [tab, setTab] = useState('hoje'), [n, setNew] = useState({}), [day, setDay] = useState(''), [err, setErr] = useState('')
   const { data, error, mutate, isLoading } = useSWR('/api/data?resource=dashboard', loadDashboard, { shouldRetryOnError: false })
   useEffect(() => {
     const requestedTab = new URLSearchParams(window.location.search).get('tab')
@@ -29,7 +31,10 @@ export default function Dash() {
   }, [])
   const b = data?.business, bk = data?.bookings || [], sv = data?.services || [], products = data?.products || [], notifications = data?.notifications || []
   if (isLoading) return <div className="wrap">A carregar…</div>
-  if (!b) return <div className="wrap"><div className="card">{error?.status === 401 ? 'A abrir sessão…' : 'Não foi possível carregar o negócio.'}</div></div>
+  if (!b) {
+    if (error) return <div className="wrap"><section className="card" role="alert"><h2>Não foi possível abrir o painel</h2><p>{error.message || 'Verifica a ligação e tenta novamente.'}</p><button type="button" className="g" onClick={() => mutate()}>Tentar novamente</button></section></div>
+    return <BusinessSetup onCreated={() => mutate()} />
+  }
   const C = N[b.type], D = done(b.type), td = new Date().toDateString(), tb = bk.filter(r => new Date(r.scheduled_at).toDateString() === td)
   const money = value => kz(value, b.currency, b.country)
   const link = typeof window !== 'undefined' ? `${location.origin}/b/${b.slug}` : ''
@@ -44,11 +49,6 @@ export default function Dash() {
     setNew({})
   }
   const setSt = (id, status) => request('/api/data', { method: 'PATCH', body: jsonBody({ action: 'booking-status', id, status }) })
-  const addSv = async () => {
-    if (!ns.name) return setErr('Informe o nome do serviço.')
-    await request('/api/data', { method: 'POST', body: jsonBody({ action: 'owner-service', name: ns.name, price: Number(ns.price) || 0, duration: Number(ns.duration) || 0 }) })
-    setNs({})
-  }
   const wa = r => `https://wa.me/${(r.phone || '').replace(/\D/g, '')}?text=${encodeURIComponent(`Olá ${r.customer}, ${r.status === 'Saiu para entrega' ? 'o teu pedido saiu para entrega!' : 'lembrete: ' + r.service + ' em ' + new Date(r.scheduled_at).toLocaleString('pt-PT')} – ${b.name}`)}`
   if (b.status === 'blocked') return <div className="wrap policy-locked"><div className="row"><h2>{b.name}</h2><button className="g s" onClick={async () => { await authClient.signOut(); location.href = '/' }}>Sair</button></div>
     <section className="card policy-blocked-notice" role="alert"><h2>Conta bloqueada</h2><p>O acesso às ferramentas do negócio foi suspenso por violação da política da plataforma.</p>{b.policy_reason && <p><b>Motivo:</b> {b.policy_reason}</p>}<p>Consulte os avisos abaixo para ver as comunicações recebidas.</p></section>
@@ -66,8 +66,7 @@ export default function Dash() {
       <div className="card"><label>Filtrar por dia<input type="date" value={day} onChange={e => setDay(e.target.value)} /></label>{visibleBookings.map(r => <div className="row" key={r.id}><div><b>{r.customer}</b><small>{r.service} · {new Date(r.scheduled_at).toLocaleString('pt-PT')} · {money(r.price)}{r.address ? ` · Entrega: ${r.address}` : ''}{r.payment ? ` · ${r.payment.startsWith('Stripe · pendente') ? 'Stripe · pagamento pendente' : r.payment}` : ''}{r.phone ? ` · ${r.phone}` : ''}</small></div>
         <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}><select aria-label={`Estado de ${r.customer}`} value={r.status} disabled={r.payment?.startsWith('Stripe · pendente')} onChange={e => setSt(r.id, e.target.value)}>{C.status.map(s => <option key={s}>{s}</option>)}</select>{r.phone && <a className="btn s" style={{ background: '#25d366' }} href={wa(r)} target="_blank" rel="noreferrer" aria-label={`Contactar ${r.customer} no WhatsApp`}>WhatsApp</a>}</div></div>)}</div></>}
     {tab === 'cli' && <div className="card">{clients.length ? clients.map(c => <div className="row" key={c.n + c.p}><div><b>{c.n}</b><small>{c.p} · {c.v} visitas{c.f ? ` · ${c.f} faltas` : ''}</small></div>{b.type === 'barbearia' && <span>{c.v % 10}/10 {c.v >= 10 && 'bónus disponível'}</span>}</div>) : <p>Ainda não há histórico de clientes.</p>}</div>}
-    {tab === 'sv' && <><div className="card">{sv.map(s => <div className="row" key={s.id}><div><b>{s.name}</b><small>{s.duration ? `${s.duration} minutos` : 'Sem duração definida'}</small></div><span><input aria-label={`Preço de ${s.name}`} type="number" min="0" style={{ width: 110 }} defaultValue={s.price} onBlur={e => request('/api/data', { method: 'PATCH', body: jsonBody({ action: 'service-price', id: s.id, price: Number(e.target.value) }) })} /> <button className="g s" aria-label={`Remover ${s.name}`} onClick={() => request(`/api/data?action=service&id=${s.id}`, { method: 'DELETE' })}>Remover</button></span></div>)}</div>
-      <div className="card"><h3>{b.type === 'hamburgueria' ? 'Adicionar item ao cardápio' : 'Adicionar serviço'}</h3><label>Nome<input value={ns.name || ''} onChange={e => setNs({ ...ns, name: e.target.value })} /></label><label>Preço<input type="number" min="0" value={ns.price || ''} onChange={e => setNs({ ...ns, price: e.target.value })} /></label>{b.type !== 'hamburgueria' && <label>Duração (minutos)<input type="number" min="0" max="720" value={ns.duration || ''} onChange={e => setNs({ ...ns, duration: e.target.value })} /></label>}<button onClick={addSv}>Adicionar</button></div></>}
+    {tab === 'sv' && <ServiceManager services={sv} business={b} onRefresh={mutate} />}
     {tab === 'prod' && b.type === 'ecommerce' && <ProductManager products={products} currency={b.currency} country={b.country} onRefresh={mutate} />}
     {tab === 'lk' && <div className="card"><h3>Página pública</h3><input readOnly aria-label="Link público" value={link} /><a className="btn" href={`/b/${b.slug}`}>Abrir</a></div>}
     {tab === 'inv' && <InvoicesPanel business={b} bookings={bk} />}

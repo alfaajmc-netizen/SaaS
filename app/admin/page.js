@@ -3,6 +3,7 @@ import { useState } from 'react'
 import useSWR from 'swr'
 import { apiRequest, jsonBody } from '../../lib/api'
 import { N, done, kz } from '../../lib/niches'
+import AdminWhatsAppContacts from '../../components/admin-whatsapp-contacts'
 
 const dkey = value => new Date(value).toDateString()
 async function loadAdmin(path) {
@@ -15,7 +16,7 @@ async function loadAdmin(path) {
 }
 
 export default function Admin() {
-  const [tab, setTab] = useState('geral'), [np, setNp] = useState({}), [q, setQ] = useState(''), [err, setErr] = useState(''), [deletingId, setDeletingId] = useState(''), [policyMessages, setPolicyMessages] = useState({})
+  const [tab, setTab] = useState('geral'), [np, setNp] = useState({}), [q, setQ] = useState(''), [mapQuery, setMapQuery] = useState(''), [mapType, setMapType] = useState(''), [mapCountry, setMapCountry] = useState(''), [mapCity, setMapCity] = useState(''), [err, setErr] = useState(''), [deletingId, setDeletingId] = useState(''), [policyMessages, setPolicyMessages] = useState({})
   const { data, error, mutate, isLoading } = useSWR('/api/data?resource=admin', loadAdmin, { shouldRetryOnError: false })
   if (isLoading) return <div className="wrap">A carregar…</div>
   if (error?.status === 403) return <div className="wrap"><div className="card"><h2>Acesso negado</h2>Esta área é só para o dono da plataforma.<br /><a href="/">Voltar</a></div></div>
@@ -53,6 +54,15 @@ export default function Admin() {
   const togPlan = plan => update('/api/data', { method: 'PATCH', body: jsonBody({ action: 'admin-plan', id: plan.id }) })
   const delPlan = async plan => { if (confirm(`Apagar o plano ${plan.name}?`)) await update(`/api/data?action=admin-plan&id=${plan.id}`, { method: 'DELETE' }) }
   const list = B.filter(b => `${b.name}${b.city || ''}${b.type}`.toLowerCase().includes(q.toLowerCase()))
+  const mapLocations = B.filter(b => b.city || b.country)
+  const mapCountries = [...new Set(mapLocations.map(b => b.country).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'pt'))
+  const mapCities = [...new Set(mapLocations.map(b => b.city).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'pt'))
+  const mapList = mapLocations.filter(b =>
+    (!mapType || b.type === mapType) &&
+    (!mapCountry || b.country === mapCountry) &&
+    (!mapCity || b.city === mapCity) &&
+    (!mapQuery || `${b.name} ${b.city || ''} ${b.country || ''} ${N[b.type]?.name || b.type}`.toLowerCase().includes(mapQuery.toLowerCase()))
+  )
   const unpaid = B.filter(b => !['active', 'trialing'].includes((b.subscription_status || 'none').toLowerCase()))
   const removeBusiness = async (business, policyViolation = false) => {
     const confirmText = `Eliminar permanentemente a conta de ${business.name}?${policyViolation ? ' A conta e os respetivos dados serão eliminados por violação da política. Uma subscrição ativa também será cancelada.' : ''} Serão removidos os dados do negócio, produtos, marcações e faturas.${B.filter(item => item.owner === business.owner).length === 1 ? ' Como este é o único negócio do empresário, a conta de acesso também será eliminada.' : ''}`
@@ -70,7 +80,7 @@ export default function Admin() {
   }
   return <div className="wrap">
     <div className="row"><h2>Administração</h2><a className="btn g s" href="/">Site</a></div>
-    <div className="tabs">{[['geral', 'Visão geral'], ['neg', 'Negócios'], ['policy', 'Política'], ['unpaid', `Sem pagamento (${unpaid.length})`], ['pl', 'Planos']].map(([i, l]) => <button key={i} className={tab === i ? 'on' : ''} onClick={() => setTab(i)}>{l}</button>)}</div>
+    <div className="tabs">{[['geral', 'Visão geral'], ['neg', 'Negócios'], ['mapa', 'Mapa'], ['policy', 'Política'], ['unpaid', `Sem pagamento (${unpaid.length})`], ['pl', 'Planos']].map(([i, l]) => <button key={i} className={tab === i ? 'on' : ''} onClick={() => setTab(i)}>{l}</button>)}</div>
     {tab === 'geral' && <><div className="k">
       <div><small>Negócios</small><b>{B.length}</b></div><div><small>Novos (7 dias)</small><b>{B.filter(b => +new Date(b.created_at) > w7).length}</b></div>
       <div><small>Receita mensal (MRR)</small><b>{mrr}</b></div><div><small>Marcações/pedidos</small><b>{K.length}</b></div>
@@ -81,6 +91,19 @@ export default function Admin() {
     {tab === 'neg' && <div className="card"><label>Pesquisar negócio, cidade ou nicho<input value={q} onChange={e => setQ(e.target.value)} /></label>
       {list.map(b => { const stats = st[b.id] || { n: 0, rev: 0 }; return <div className="row" key={b.id}><div><b>{N[b.type]?.name} · {b.name}</b><small>{b.city} · {b.country || 'país antigo'} · {b.currency || 'AOA'} · criado {new Date(b.created_at).toLocaleDateString('pt-PT')} · {stats.n} registos · {kz(stats.rev, b.currency, b.country)} · <a href={`/b/${b.slug}`} target="_blank" rel="noreferrer">página</a></small></div>
         <select aria-label={`Plano de ${b.name}`} value={b.plan_id || ''} onChange={e => chPlan(b.id, e.target.value)}><option value="">Sem plano</option>{P.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}</select></div> })}</div>}
+    {tab === 'mapa' && <><div className="card">
+      <h3>Empresas no Google Maps</h3>
+      <p>Filtre as empresas registadas e abra cada localização no Google Maps. A pesquisa usa o nome, a cidade e o país guardados na plataforma.</p>
+      <div className="row" style={{ flexWrap: 'wrap', gap: 10 }}>
+        <label style={{ flex: '1 1 220px' }}>Pesquisar empresa<input type="search" value={mapQuery} onChange={event => setMapQuery(event.target.value)} placeholder="Nome, cidade ou nicho" /></label>
+        <label style={{ flex: '1 1 150px' }}>Nicho<select value={mapType} onChange={event => setMapType(event.target.value)}><option value="">Todos os nichos</option>{Object.entries(N).map(([key, niche]) => <option key={key} value={key}>{niche.name}</option>)}</select></label>
+        <label style={{ flex: '1 1 150px' }}>País<select value={mapCountry} onChange={event => setMapCountry(event.target.value)}><option value="">Todos os países</option>{mapCountries.map(country => <option key={country} value={country}>{country}</option>)}</select></label>
+        <label style={{ flex: '1 1 150px' }}>Cidade<select value={mapCity} onChange={event => setMapCity(event.target.value)}><option value="">Todas as cidades</option>{mapCities.map(city => <option key={city} value={city}>{city}</option>)}</select></label>
+      </div>
+      <p role="status">{mapList.length} de {mapLocations.length} empresas com localização</p>
+      </div>
+      <AdminWhatsAppContacts businesses={mapList} allBusinesses={mapLocations} />
+    </>}
     {tab === 'policy' && <><div className="card"><h3>Política da plataforma</h3><p>Registe a infração e envie uma advertência ao vendedor antes de aplicar bloqueio ou eliminação permanente. O vendedor recebe a notificação no painel.</p></div>
       {B.map(b => <div className="card" key={b.id}><div className="row"><div><b>{N[b.type]?.name} · {b.name}</b><small>{b.owner_email || 'Email indisponível'} · {b.policy_warning_count || 0} advertências · Estado: {b.status === 'blocked' ? 'bloqueado' : 'ativo'}</small>{b.policy_reason && <small>Motivo do bloqueio: {b.policy_reason}</small>}</div></div>
         <label htmlFor={`policy-${b.id}`}>Descrição da infração<textarea id={`policy-${b.id}`} rows={3} maxLength={1000} value={policyMessages[b.id] || ''} onChange={event => setPolicyMessages(current => ({ ...current, [b.id]: event.target.value }))} placeholder="Descreva claramente a violação e o que o vendedor deve corrigir." /></label>
