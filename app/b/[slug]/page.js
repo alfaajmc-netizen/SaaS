@@ -54,12 +54,12 @@ export default function Pub() {
       <div className="card"><h3>{burger ? 'Cardápio' : 'Produtos disponíveis'}</h3>{(burger ? sv : products).length ? (burger ? sv : products).map(product => {
         const quantity = cart[product.id] || 0
           const available = burger ? 20 : product.stock
-        return <div className={!burger ? 'product-public-card' : 'row'} key={product.id}>
-          {!burger && <div className="product-public-image">{product.image_url ? <img src={product.image_url} alt={product.name} /> : <PackageIcon />}</div>}
-          {burger && product.image_url && <img className="product-public-burger-image" src={product.image_url} alt={`Foto de ${product.name}`} loading="lazy" />}
+        return <article className="product-public-card" key={product.id}>
+          <div className="product-public-image">{product.image_url ? <img src={product.image_url} alt={product.name} loading="lazy" /> : <PackageIcon aria-hidden="true" />}</div>
           <div className="product-public-details"><b>{product.name}</b>{product.description && <small>{product.description}</small>}<small>{product.category ? `${product.category} · ` : ''}{money(product.price)}{!burger ? ` · ${product.stock} em estoque` : ''}</small></div>
           <span className="product-public-quantity"><button type="button" className="g s" aria-label={`Remover ${product.name}`} disabled={quantity === 0} onClick={() => { setCart({ ...cart, [product.id]: Math.max(0, quantity - 1) }); setRequestId('') }}>−</button> <b>{quantity}</b> <button type="button" className="s" aria-label={`Adicionar ${product.name}`} disabled={!burger && quantity >= available} onClick={() => { setCart({ ...cart, [product.id]: quantity + 1 }); setRequestId('') }}>+</button></span>
-        </div>
+          <details className="product-public-disclosure"><summary aria-label={`Ver detalhes de ${product.name}`}>Ver detalhes</summary><div className="product-public-expanded">{product.image_url && <img src={product.image_url} alt={`Foto ampliada de ${product.name}`} loading="lazy" />}<div><h4>{product.name}</h4><p>{product.description || 'Este item ainda não tem descrição.'}</p><dl><div><dt>Categoria</dt><dd>{product.category || 'Geral'}</dd></div><div><dt>Preço</dt><dd>{money(product.price)}</dd></div><div><dt>Disponibilidade</dt><dd>{burger ? 'Disponível para pedido' : `${product.stock} em estoque`}</dd></div></dl></div></div></details>
+        </article>
       }) : <p className="product-empty-copy">{burger ? 'O cardápio está temporariamente vazio.' : 'Este negócio ainda não publicou produtos.'}</p>}</div>
       <div className="card">{!burger && !ecommerce && <><label>Serviço<select value={f.serviceId || sv[0]?.id || ''} onChange={set('serviceId')}>{sv.map(v => <option key={v.id} value={v.id}>{v.name} – {money(v.price)}{v.duration ? ` · ${v.duration} min` : ''}</option>)}</select></label><label>Data e hora<input type="datetime-local" onChange={set('scheduledAt')} /></label></>}
         <label>Nome<input autoComplete="name" onChange={set('customer')} required /></label><label>Telefone<input autoComplete="tel" onChange={set('phone')} /></label>
