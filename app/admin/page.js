@@ -16,10 +16,24 @@ async function loadAdmin(path) {
 }
 
 export default function Admin() {
-  const [tab, setTab] = useState('geral'), [np, setNp] = useState({}), [q, setQ] = useState(''), [mapQuery, setMapQuery] = useState(''), [mapType, setMapType] = useState(''), [mapCountry, setMapCountry] = useState(''), [mapCity, setMapCity] = useState(''), [err, setErr] = useState(''), [deletingId, setDeletingId] = useState(''), [policyMessages, setPolicyMessages] = useState({})
+  const [tab, setTab] = useState('geral'), [np, setNp] = useState({}), [q, setQ] = useState(''), [mapQuery, setMapQuery] = useState(''), [mapType, setMapType] = useState(''), [mapCountry, setMapCountry] = useState(''), [mapCity, setMapCity] = useState(''), [err, setErr] = useState(''), [deletingId, setDeletingId] = useState(''), [policyMessages, setPolicyMessages] = useState({}), [adminPassword, setAdminPassword] = useState(''), [passwordPending, setPasswordPending] = useState(false), [passwordError, setPasswordError] = useState('')
   const { data, error, mutate, isLoading } = useSWR('/api/data?resource=admin', loadAdmin, { shouldRetryOnError: false })
+  async function unlockAdmin(event) {
+    event.preventDefault()
+    setPasswordPending(true)
+    setPasswordError('')
+    try {
+      await apiRequest('/api/admin-session', { method: 'POST', body: jsonBody({ password: adminPassword }) })
+      setAdminPassword('')
+      await mutate()
+    } catch (failure) {
+      setPasswordError(failure.message)
+    } finally {
+      setPasswordPending(false)
+    }
+  }
   if (isLoading) return <div className="wrap">A carregar…</div>
-  if (error?.status === 403) return <div className="wrap"><div className="card"><h2>Acesso negado</h2>Esta área é só para o dono da plataforma.<br /><a href="/">Voltar</a></div></div>
+  if (error?.status === 403) return <main className="wrap admin-gate-wrap"><section className="card admin-gate" aria-labelledby="admin-gate-heading"><span className="admin-gate-kicker">Acesso restrito</span><h1 id="admin-gate-heading">Área administrativa</h1><p>Introduza a senha de administração para continuar.</p><form onSubmit={unlockAdmin}><label htmlFor="admin-password">Senha de administração</label><input id="admin-password" type="password" autoComplete="current-password" value={adminPassword} onChange={event => setAdminPassword(event.target.value)} required /><div className="er" role="status">{passwordError}</div><button type="submit" disabled={passwordPending}>{passwordPending ? 'A verificar…' : 'Entrar na administração'}</button></form><a href="/">Voltar ao início</a></section></main>
   if (!data) return <div className="wrap"><div className="card">{error?.message || 'Não foi possível carregar a administração.'}</div></div>
   const B = data.businesses || [], K = data.bookings || [], P = data.plans || []
   const type = Object.fromEntries(B.map(b => [b.id, b.type])), plan = Object.fromEntries(P.map(p => [p.id, p]))

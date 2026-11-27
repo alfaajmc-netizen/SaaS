@@ -1,6 +1,7 @@
 import { and, asc, desc, eq, gte, inArray, sql } from 'drizzle-orm'
 import { NextResponse } from 'next/server'
 import { auth, isTrustedRequestOrigin } from '@/lib/auth'
+import { hasAdminSession } from '@/lib/admin-session'
 import { db } from '@/lib/db'
 import { admins, bookings, businesses, businessNotifications, businessSubscriptions, invoices, plans, products, services, user as authUsers } from '@/lib/db/schema'
 import { syncStripeSubscription } from '@/lib/billing'
@@ -25,11 +26,7 @@ async function currentUser(request) {
 }
 
 async function requireAdmin(request) {
-  const session = await currentUser(request)
-  if (!session?.user.email) return null
-  const email = session.user.email.toLowerCase()
-  const [neonAdmin] = await db.select({ email: admins.email }).from(admins).where(eq(admins.email, email)).limit(1)
-  return neonAdmin ? session : null
+  return hasAdminSession(request) ? { admin: true } : null
 }
 
 function sameOrigin(request) {
