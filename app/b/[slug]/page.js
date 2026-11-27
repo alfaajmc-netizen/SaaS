@@ -9,13 +9,19 @@ import { N, kz } from '../../../lib/niches'
 export default function Pub() {
   const { slug } = useParams()
   const { data, isLoading } = useSWR(slug ? `/api/data?resource=business&slug=${encodeURIComponent(slug)}` : null, apiRequest)
-  const [cart, setCart] = useState({}), [f, setF] = useState({}), [ok, setOk] = useState(), [err, setErr] = useState(''), [busy, setBusy] = useState(false), [requestId, setRequestId] = useState('')
+  const [cart, setCart] = useState({}), [selectedVariants, setSelectedVariants] = useState({}), [f, setF] = useState({}), [ok, setOk] = useState(), [err, setErr] = useState(''), [busy, setBusy] = useState(false), [requestId, setRequestId] = useState('')
   const b = data?.business, sv = data?.services || [], products = data?.products || []
   if (!isLoading && !b) return <div className="wrap"><h2>Página não encontrada</h2></div>
   if (!b) return <div className="wrap">A carregar…</div>
   const C = N[b.type], burger = b.type === 'hamburgueria', ecommerce = b.type === 'ecommerce', set = k => e => { setF({ ...f, [k]: e.target.value }); setRequestId('') }
   const money = value => kz(value, b.currency, b.country)
-  let total = (ecommerce ? products : sv).reduce((sum, product) => sum + (cart[product.id] || 0) * Number(product.price), 0)
+  const orderCatalog = ecommerce ? products : sv
+  let total = Object.entries(cart).reduce((sum, [key, quantity]) => {
+    const [productId, variantId] = key.split(':')
+    const product = orderCatalog.find(item => item.id === productId)
+    const variant = product?.variants?.find(option => option.id === variantId)
+    return sum + quantity * Number(variant?.price ?? product?.price ?? 0)
+  }, 0)
   if ((f.coupon || '').trim().toUpperCase() === 'PRIMEIRO10') total = Math.round(total * 0.9)
 
   async function send() {
@@ -23,7 +29,10 @@ export default function Pub() {
     if (!f.customer || (productOrder && (!f.address || !total)) || (!productOrder && !burger && !ecommerce && (!f.scheduledAt || !f.serviceId)) || ((burger || ecommerce) && !productOrder)) return setErr(productOrder || burger || ecommerce ? 'Escolha itens e preencha nome e morada.' : 'Escolha um serviço e uma data/hora.')
     setBusy(true); setErr('')
     try {
-      const items = Object.entries(cart).filter(([, quantity]) => quantity > 0).map(([id, quantity]) => ({ id, quantity }))
+      const items = Object.entries(cart).filter(([, quantity]) => quantity > 0).map(([key, quantity]) => {
+        const [id, variantId] = key.split(':')
+        return { id, ...(variantId && variantId !== 'base' ? { variantId } : {}), quantity }
+      })
       if (burger && f.payment === 'Stripe') {
         if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test((f.email || '').trim())) {
           setBusy(false)
@@ -50,16 +59,19 @@ export default function Pub() {
 
   return <div style={{ '--ac': C.color }}><header className="hero"><h1>{C.icon} {b.name}</h1><p>{b.city} · {b.hours}</p><a className="btn" style={{ background: '#25d366' }} href={`https://wa.me/${b.whatsapp}`} aria-label="Contactar no WhatsApp">WhatsApp</a></header>
     <div className="wrap">{ok ? <div className="card" style={{ textAlign: 'center' }}><h2>{burger || ecommerce || Object.values(cart).some(quantity => quantity > 0) ? 'Pedido enviado!' : 'Marcação enviada!'}</h2><p>{ok}</p><a className="btn" style={{ background: '#25d366' }} href={`https://wa.me/${b.whatsapp}?text=${encodeURIComponent(`Olá! Sou ${f.customer}: ${ok}`)}`}>Falar no WhatsApp</a></div> : <>
-      {!burger && !ecommerce && !!sv.length && <section className="card" aria-labelledby="service-catalog-heading"><h3 id="service-catalog-heading">Serviços disponíveis</h3><div style={{ display: 'grid', gap: 12 }}>{sv.map(service => <article key={service.id} style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'flex-start', gap: 14, padding: '12px 0', borderTop: '1px solid var(--bd)' }}>{service.image_url && <img src={service.image_url} alt={`Foto de ${service.name}`} loading="lazy" style={{ width: 120, aspectRatio: '4 / 3', objectFit: 'cover', borderRadius: 10 }} />}<div style={{ minWidth: 0, flex: '1 1 200px' }}><b>{service.name}</b><small style={{ display: 'block', color: 'var(--mu)' }}>{money(service.price)}{service.duration ? ` · ${service.duration} min` : ''}</small>{service.description && <p style={{ margin: '6px 0 0', color: 'var(--mu)' }}>{service.description}</p>}</div></article>)}</div></section>}
-      <div className="card"><h3>{burger ? 'Cardápio' : 'Produtos disponíveis'}</h3>{(burger ? sv : products).length ? (burger ? sv : products).map(product => {
-        const quantity = cart[product.id] || 0
-          const available = burger ? 20 : product.stock
-        return <div className={!burger ? 'product-public-card' : 'row'} key={product.id}>
-          {!burger && <div className="product-public-image">{product.image_url ? <img src={product.image_url} alt={product.name} /> : <PackageIcon />}</div>}
-          {burger && product.image_url && <img src={product.image_url} alt={`Foto de ${product.name}`} loading="lazy" style={{ width: 76, height: 76, objectFit: 'cover', borderRadius: 10 }} />}
-          <div className="product-public-details"><b>{product.name}</b>{product.description && <small>{product.description}</small>}<small>{product.category ? `${product.category} · ` : ''}{money(product.price)}{!burger ? ` · ${product.stock} em estoque` : ''}</small></div>
-          <span className="product-public-quantity"><button type="button" className="g s" aria-label={`Remover ${product.name}`} disabled={quantity === 0} onClick={() => { setCart({ ...cart, [product.id]: Math.max(0, quantity - 1) }); setRequestId('') }}>−</button> <b>{quantity}</b> <button type="button" className="s" aria-label={`Adicionar ${product.name}`} disabled={!burger && quantity >= available} onClick={() => { setCart({ ...cart, [product.id]: quantity + 1 }); setRequestId('') }}>+</button></span>
-        </div>
+      {!burger && !ecommerce && !!sv.length && <section className="card" aria-labelledby="service-catalog-heading"><h3 id="service-catalog-heading">Serviços disponíveis</h3><div style={{ display: 'grid', gap: 12 }}>{sv.map(service => <article key={service.id} className="catalog-service-card">{service.image_url && <img className="catalog-service-image" src={service.image_url} alt={`Foto de ${service.name}`} loading="lazy" />}<div className="catalog-service-details"><b>{service.name}</b><small>{money(service.price)}{service.duration ? ` · ${service.duration} min` : ''}</small>{service.description && <p>{service.description}</p>}</div></article>)}</div></section>}
+      <div className="card"><h3>{burger ? 'Cardápio' : 'Produtos disponíveis'}</h3>      {(burger ? sv : products).length ? (burger ? sv : products).map(product => {
+        const selectedVariant = product.variants?.find(variant => variant.id === selectedVariants[product.id]) || product.variants?.[0]
+        const cartKey = `${product.id}:${selectedVariant?.id || 'base'}`
+        const quantity = cart[cartKey] || 0
+        const available = burger ? 20 : selectedVariant?.stock ?? product.stock
+        const price = selectedVariant?.price ?? product.price
+        return <article className="product-public-card" key={product.id}>
+          <div className="product-public-image">{product.image_url ? <img src={product.image_url} alt={product.name} loading="lazy" /> : <PackageIcon aria-hidden="true" />}</div>
+          <div className="product-public-details"><b>{product.name}</b>{product.description && <small>{product.description}</small>}{!burger && product.variants?.length > 0 && <label className="product-variant-selector">Variação<select aria-label={`Variação de ${product.name}`} value={selectedVariant.id} onChange={event => setSelectedVariants(current => ({ ...current, [product.id]: event.target.value }))}>{product.variants.map(variant => <option key={variant.id} value={variant.id}>{variant.name} — {money(variant.price)}{Number(variant.stock) === 0 ? ' · esgotado' : ''}</option>)}</select></label>}<small>{product.category ? `${product.category} · ` : ''}{money(price)}{!burger ? ` · ${available} em estoque` : ''}</small></div>
+          <span className="product-public-quantity"><button type="button" className="g s" aria-label={`Remover ${selectedVariant?.name ? `${selectedVariant.name} de ` : ''}${product.name}`} disabled={quantity === 0} onClick={() => { setCart({ ...cart, [cartKey]: Math.max(0, quantity - 1) }); setRequestId('') }}>−</button> <b>{quantity}</b> <button type="button" className="s" aria-label={`Adicionar ${selectedVariant?.name ? `${selectedVariant.name} de ` : ''}${product.name}`} disabled={!burger && (available === 0 || quantity >= available)} onClick={() => { setCart({ ...cart, [cartKey]: quantity + 1 }); setRequestId('') }}>+</button></span>
+          <details className="product-public-disclosure"><summary aria-label={`Ver detalhes de ${product.name}`}>Ver detalhes</summary><div className="product-public-expanded">{product.image_url && <img src={product.image_url} alt={`Foto ampliada de ${product.name}`} loading="lazy" />}<div><h4>{product.name}</h4><p>{product.description || 'Este item ainda não tem descrição.'}</p><dl><div><dt>Categoria</dt><dd>{product.category || 'Geral'}</dd></div><div><dt>Preço</dt><dd>{money(price)}</dd></div><div><dt>Disponibilidade</dt><dd>{burger ? 'Disponível para pedido' : `${available} em estoque`}</dd></div></dl></div></div></details>
+        </article>
       }) : <p className="product-empty-copy">{burger ? 'O cardápio está temporariamente vazio.' : 'Este negócio ainda não publicou produtos.'}</p>}</div>
       <div className="card">{!burger && !ecommerce && <><label>Serviço<select value={f.serviceId || sv[0]?.id || ''} onChange={set('serviceId')}>{sv.map(v => <option key={v.id} value={v.id}>{v.name} – {money(v.price)}{v.duration ? ` · ${v.duration} min` : ''}</option>)}</select></label><label>Data e hora<input type="datetime-local" onChange={set('scheduledAt')} /></label></>}
         <label>Nome<input autoComplete="name" onChange={set('customer')} required /></label><label>Telefone<input autoComplete="tel" onChange={set('phone')} /></label>

@@ -1,8 +1,9 @@
 import { and, asc, desc, eq, gte, inArray, sql } from 'drizzle-orm'
 import { NextResponse } from 'next/server'
 import { auth, isTrustedRequestOrigin } from '@/lib/auth'
+import { hasAdminSession } from '@/lib/admin-session'
 import { db } from '@/lib/db'
-import { admins, bookings, businesses, businessNotifications, businessSubscriptions, invoices, plans, products, services, user as authUsers } from '@/lib/db/schema'
+import { admins, bookings, businesses, businessNotifications, businessSubscriptions, invoices, plans, products, productVariants, services, user as authUsers } from '@/lib/db/schema'
 import { syncStripeSubscription } from '@/lib/billing'
 import { N } from '@/lib/niches'
 import { COUNTRIES, currencyForCountry, isCurrencyAllowedForCountry } from '@/lib/countries'
@@ -25,11 +26,7 @@ async function currentUser(request) {
 }
 
 async function requireAdmin(request) {
-  const session = await currentUser(request)
-  if (!session?.user.email) return null
-  const email = session.user.email.toLowerCase()
-  const [neonAdmin] = await db.select({ email: admins.email }).from(admins).where(eq(admins.email, email)).limit(1)
-  return neonAdmin ? session : null
+  return hasAdminSession(request) ? { admin: true } : null
 }
 
 function sameOrigin(request) {
@@ -39,6 +36,33 @@ function sameOrigin(request) {
 async function businessForOwner(ownerId) {
   const [business] = await db.select().from(businesses).where(eq(businesses.owner, ownerId)).limit(1)
   return business || null
+}
+
+function normalizeProductVariants(value) {
+  if (!Array.isArray(value) || value.length > 30) return null
+  const variants = value.map(variant => {
+    const name = text(variant?.name, 80)
+    const priceValue = String(variant?.price ?? '')
+    const price = Number(priceValue)
+    const stock = Number(variant?.stock)
+    return { id: variant?.id, name, price, stock, validPrice: /^\d+(?:\.\d{1,2})?$/.test(priceValue) && Number.isFinite(price) && price > 0 && price <= 999999999999.99 }
+  })
+  const names = variants.map(variant => variant.name.toLocaleLowerCase())
+  const ids = variants.filter(variant => variant.id !== undefined).map(variant => variant.id)
+  if (variants.some(variant => !variant.name || !variant.validPrice || !Number.isSafeInteger(variant.stock) || variant.stock < 0 || variant.stock > 1_000_000 || (variant.id !== undefined && !validUuid(variant.id))) || new Set(names).size !== names.length || new Set(ids).size !== ids.length) return null
+  return variants.map(({ validPrice, ...variant }) => variant)
+}
+
+async function addProductVariants(productRows) {
+  if (!productRows.length) return []
+  const variantRows = await db.select().from(productVariants).where(inArray(productVariants.product_id, productRows.map(product => product.id))).orderBy(asc(productVariants.created_at))
+  const variantsByProduct = new Map()
+  for (const variant of variantRows) {
+    const list = variantsByProduct.get(variant.product_id) || []
+    list.push(variant)
+    variantsByProduct.set(variant.product_id, list)
+  }
+  return productRows.map(product => ({ ...product, variants: variantsByProduct.get(product.id) || [] }))
 }
 
 export async function GET(request) {
@@ -90,7 +114,7 @@ export async function GET(request) {
         servicesByBusiness.set(service.business_id, list)
       }
       const productsByBusiness = new Map()
-      for (const product of productRows) {
+      for (const product of await addProductVariants(productRows)) {
         const list = productsByBusiness.get(product.business_id) || []
         list.push(product)
         productsByBusiness.set(product.business_id, list)
@@ -170,7 +194,7 @@ export async function GET(request) {
           .from(services).where(eq(services.business_id, business.id)).orderBy(asc(services.name)),
         db.select().from(products).where(and(eq(products.business_id, business.id), eq(products.published, true))).orderBy(desc(products.created_at)),
       ])
-      return response({ business: { ...publicBusiness, stripe_payments_ready: stripePaymentsReady }, services: serviceRows, products: productRows })
+      return response({ business: { ...publicBusiness, stripe_payments_ready: stripePaymentsReady }, services: serviceRows, products: await addProductVariants(productRows) })
     }
 
     if (resource === 'connect-status') {
@@ -216,7 +240,7 @@ export async function GET(request) {
           .where(and(eq(businessNotifications.business_id, business.id), eq(businessNotifications.owner_id, auth.user.id)))
           .orderBy(desc(businessNotifications.created_at)).limit(30),
       ])
-      return response({ business, bookings: bookingRows, services: serviceRows, products: productRows, plans: planRows, subscription: subscriptionRows[0] || null, notifications: notificationRows })
+      return response({ business, bookings: bookingRows, services: serviceRows, products: await addProductVariants(productRows), plans: planRows, subscription: subscriptionRows[0] || null, notifications: notificationRows })
     }
 
     if (resource === 'admin') {
@@ -260,129 +284,60 @@ export async function POST(request) {
     const body = await request.json()
     const action = text(body.action, 40)
 
-    if (action === 'checkout') {
+    if (action === 'checkout' || action === 'public-booking') {
       const businessId = text(body.businessId, 40)
       const customer = text(body.customer, 100)
       const phone = text(body.phone, 40)
       const address = text(body.address, 300)
       const email = text(body.email, 254).toLowerCase()
       const requestId = text(body.requestId, 100)
-      if (!validUuid(businessId) || !customer || !address || !/^[-a-zA-Z0-9]{16,100}$/.test(requestId) || (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))) {
+      const isStripeCheckout = action === 'checkout'
+      if (!validUuid(businessId) || !customer || (isStripeCheckout && (!address || !/^[-a-zA-Z0-9]{16,100}$/.test(requestId) || (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))))) {
         return response({ error: 'Revise o nome, telefone, morada e email do pedido.' }, 400)
       }
+      const [business] = await db.select().from(businesses).where(eq(businesses.id, businessId)).limit(1)
+      if (!business || business.status !== 'active') return response({ error: 'Este negócio não está disponível.' }, 404)
+      const isBurger = business.type === 'hamburgueria'
+      const isProductOrder = isBurger || business.type === 'ecommerce' || (Array.isArray(body.items) && body.items.length > 0)
       const items = Array.isArray(body.items) ? body.items : []
-      const quantityTotal = items.reduce((sum, item) => sum + (Number.isInteger(item.quantity) && item.quantity > 0 ? item.quantity : 0), 0)
-      if (!items.length || quantityTotal > 50 || items.some(item => !validUuid(item.id) || !Number.isInteger(item.quantity) || item.quantity < 1 || item.quantity > 20)) {
+      if (isProductOrder && (!items.length || !address)) return response({ error: 'Escolha itens e informe a morada de entrega.' }, 400)
+      if (isStripeCheckout && (!isBurger || !process.env.STRIPE_SECRET_KEY || !business.stripe_account_id)) return response({ error: 'O checkout Stripe não está disponível para este vendedor.' }, 409)
+      const connectedAccount = isStripeCheckout ? await getStripe().accounts.retrieve(business.stripe_account_id) : null
+      if (isStripeCheckout && (!connectedAccount.charges_enabled || !connectedAccount.payouts_enabled)) return response({ error: 'O vendedor ainda está a concluir a verificação da conta Stripe.' }, 409)
+      const quantityTotal = items.reduce((sum, item) => sum + (Number.isInteger(item?.quantity) && item.quantity > 0 ? item.quantity : 0), 0)
+      if (quantityTotal > 50 || items.some(item => !item || typeof item !== 'object' || Array.isArray(item) || !validUuid(item.id) || (item.variantId !== undefined && !validUuid(item.variantId)) || !Number.isInteger(item.quantity) || item.quantity < 1 || item.quantity > 20)) {
         return response({ error: 'Revise os itens e as quantidades do pedido.' }, 400)
       }
-      if (!process.env.STRIPE_SECRET_KEY) return response({ error: 'Stripe está conectado, mas a chave segura ainda não está disponível para o checkout.' }, 503)
-      const [business] = await db.select().from(businesses).where(eq(businesses.id, businessId)).limit(1)
-      if (!business || business.status !== 'active' || business.type !== 'hamburgueria') return response({ error: 'Esta opção de pagamento está disponível para negócios ativos de hamburgueria.' }, 400)
-      if (!business.stripe_account_id) return response({ error: 'O vendedor ainda precisa concluir a configuração dos pagamentos Stripe.' }, 409)
-      const connectedAccount = await getStripe().accounts.retrieve(business.stripe_account_id)
-      if (!connectedAccount.charges_enabled || !connectedAccount.payouts_enabled) return response({ error: 'O vendedor ainda está a concluir a verificação da conta Stripe.' }, 409)
-      const ids = [...new Set(items.map(item => item.id))]
-      const menuItems = await db.select().from(services).where(and(eq(services.business_id, business.id), inArray(services.id, ids)))
-      if (menuItems.length !== ids.length) return response({ error: 'Um dos itens já não está disponível.' }, 400)
-      const byId = new Map(menuItems.map(item => [item.id, item]))
-      const lines = items.map(item => ({ item: byId.get(item.id), quantity: item.quantity }))
-      const subtotal = lines.reduce((sum, line) => sum + Number(line.item.price) * line.quantity, 0)
-      const total = text(body.coupon, 32).toUpperCase() === 'PRIMEIRO10' ? Math.round(subtotal * 0.9) : subtotal
-      const serviceName = lines.map(line => `${line.quantity}x ${line.item.name}`).join(', ')
-      if (!Number.isSafeInteger(Math.round(total * 100)) || total <= 0) return response({ error: 'O valor do pedido é inválido.' }, 400)
-      const paymentMarker = `Stripe · pendente · ${requestId}`
-      let [booking] = await db.select().from(bookings).where(and(eq(bookings.business_id, business.id), eq(bookings.payment, paymentMarker))).limit(1)
-      if (!booking) {
-        [booking] = await db.insert(bookings).values({ business_id: business.id, customer, phone: phone || null, service: serviceName, price: String(total), scheduled_at: new Date(), status: 'Novo', address, payment: paymentMarker }).returning()
-      }
-      const checkoutSession = await getStripe().checkout.sessions.create({
-        ui_mode: 'hosted_page',
-        mode: 'payment',
-        line_items: [{
-          price_data: { currency: business.currency.toLowerCase(), product_data: { name: `Pedido em ${business.name}`, description: serviceName.slice(0, 500) }, unit_amount: Math.round(total * 100) },
-          quantity: 1,
-        }],
-        customer_email: email || undefined,
-        client_reference_id: booking.id,
-        payment_intent_data: { transfer_data: { destination: business.stripe_account_id } },
-        metadata: { bookingId: booking.id, businessId: business.id },
-        success_url: `${new URL(request.url).origin}/checkout/success?session_id={CHECKOUT_SESSION_ID}&business=${encodeURIComponent(business.slug)}`,
-        cancel_url: `${new URL(request.url).origin}/b/${business.slug}?payment=cancelled`,
-      }, { idempotencyKey: `burger-order-${requestId}` })
-      if (!checkoutSession.url) return response({ error: 'O Stripe não devolveu um endereço seguro para pagamento.' }, 502)
-      return response({ url: checkoutSession.url, bookingId: booking.id }, 201)
-    }
-
-    if (action === 'admin-plan') {
-      if (!await requireAdmin(request)) return response({ error: 'Acesso negado.' }, 403)
-      if (body.businessId && (!validUuid(body.businessId) || (body.planId && !validUuid(body.planId)))) return response({ error: 'Plano ou negócio inválido.' }, 400)
-      if (body.businessId) await db.update(businesses).set({ plan_id: validUuid(body.planId) ? body.planId : null }).where(eq(businesses.id, body.businessId))
-      if (body.name) {
-        const name = text(body.name, 80)
-        const price = Number(body.price)
-        const trialDays = Number(body.trialDays || 0)
-        if (!name || !Number.isFinite(price) || price < 0 || !Number.isInteger(trialDays) || trialDays < 0 || trialDays > 365) return response({ error: 'Plano inválido.' }, 400)
-        const [created] = await db.insert(plans).values({ name, price: String(price), trial_days: trialDays, features: text(body.features, 400) || null }).returning()
-        return response({ plan: created }, 201)
-      }
-      return response({ ok: true })
-    }
-
-    if (action === 'seller-warning' || action === 'seller-block') {
-      if (!await requireAdmin(request)) return response({ error: 'Acesso negado.' }, 403)
-      const businessId = text(body.businessId, 40)
-      const message = text(body.message, 1000)
-      if (!validUuid(businessId) || message.length < 8) return response({ error: 'Informe o negócio e descreva a infração com pelo menos 8 caracteres.' }, 400)
-      const [business] = await db.select().from(businesses).where(eq(businesses.id, businessId)).limit(1)
-      if (!business) return response({ error: 'Negócio não encontrado.' }, 404)
-      if (action === 'seller-warning') {
-        const [notice] = await db.insert(businessNotifications).values({ business_id: business.id, owner_id: business.owner, kind: 'warning', message }).returning()
-        return response({ notification: notice }, 201)
-      }
-      if (business.status === 'blocked') return response({ error: 'Esta conta já está bloqueada.' }, 409)
-      const [priorWarning] = await db.select({ id: businessNotifications.id }).from(businessNotifications)
-        .where(and(eq(businessNotifications.business_id, business.id), eq(businessNotifications.kind, 'warning'))).limit(1)
-      if (!priorWarning) return response({ error: 'Envie uma advertência ao vendedor antes de bloquear a conta.' }, 409)
-      await db.transaction(async tx => {
-        await tx.update(businesses).set({ status: 'blocked', policy_reason: message, blocked_at: new Date() }).where(eq(businesses.id, business.id))
-        await tx.insert(businessNotifications).values({ business_id: business.id, owner_id: business.owner, kind: 'blocked', message: `A conta foi bloqueada. Motivo: ${message}` })
-      })
-      return response({ ok: true })
-    }
-
-    if (action === 'public-booking') {
-      const businessId = text(body.businessId, 40)
-      const customer = text(body.customer, 100)
-      const phone = text(body.phone, 40)
-      if (!validUuid(businessId) || !customer) return response({ error: 'Preencha o nome e os dados do pedido.' }, 400)
-      const [business] = await db.select().from(businesses).where(eq(businesses.id, businessId)).limit(1)
-      if (!business || business.status !== 'active') return response({ error: 'Este negócio não está disponível para novos pedidos.' }, 404)
-      const isBurger = business.type === 'hamburgueria'
-      const items = Array.isArray(body.items) ? body.items : []
-      const isProductOrder = items.length > 0
-      const address = text(body.address, 300)
-      if (isProductOrder && !address) return response({ error: 'Informe a morada de entrega.' }, 400)
-      let serviceName = ''
-      let total = 0
-      let scheduledAt = new Date()
       let orderLines = []
-
+      let total = 0
+      let serviceName = ''
+      let scheduledAt = new Date()
       if (isProductOrder) {
-        const quantityTotal = items.reduce((sum, item) => sum + (Number.isInteger(item.quantity) && item.quantity > 0 ? item.quantity : 0), 0)
-        if (!items.length || quantityTotal > 50 || items.some(item => !validUuid(item.id) || !Number.isInteger(item.quantity) || item.quantity < 1 || item.quantity > 20)) {
-          return response({ error: 'Revise os itens e as quantidades do pedido.' }, 400)
-        }
         const ids = [...new Set(items.map(item => item.id))]
         const catalogItems = isBurger
           ? await db.select().from(services).where(and(eq(services.business_id, business.id), inArray(services.id, ids)))
           : await db.select().from(products).where(and(eq(products.business_id, business.id), eq(products.published, true), inArray(products.id, ids)))
         if (catalogItems.length !== ids.length) return response({ error: 'Um dos itens já não está disponível.' }, 400)
         const byId = new Map(catalogItems.map(item => [item.id, item]))
-        orderLines = items.map(item => ({ item: byId.get(item.id), quantity: item.quantity }))
-        if (!isBurger && orderLines.some(line => line.item.stock < line.quantity)) return response({ error: 'A quantidade pedida excede o estoque disponível.' }, 409)
-        total = orderLines.reduce((sum, line) => sum + Number(line.item.price) * line.quantity, 0)
-        serviceName = orderLines.map(line => `${line.quantity}x ${line.item.name}`).join(', ')
+        const variantRows = isBurger ? [] : await db.select().from(productVariants).where(inArray(productVariants.product_id, ids))
+        const variantsByProduct = new Map()
+        for (const variant of variantRows) {
+          const list = variantsByProduct.get(variant.product_id) || []
+          list.push(variant)
+          variantsByProduct.set(variant.product_id, list)
+        }
+        orderLines = items.map(item => {
+          const product = byId.get(item.id)
+          const variants = variantsByProduct.get(item.id) || []
+          const variant = item.variantId ? variants.find(option => option.id === item.variantId) : null
+          return { item: product, variant, hasVariants: variants.length > 0, quantity: item.quantity }
+        })
+        if (!isBurger && orderLines.some(line => (line.hasVariants && !line.variant) || (!line.hasVariants && items.find(item => item.id === line.item.id)?.variantId))) return response({ error: 'Escolha uma variação válida para cada produto.' }, 400)
+        if (!isBurger && orderLines.some(line => (line.variant?.stock ?? line.item.stock) < line.quantity)) return response({ error: 'A quantidade pedida excede o estoque disponível.' }, 409)
+        total = orderLines.reduce((sum, line) => sum + Number(line.variant?.price ?? line.item.price) * line.quantity, 0)
+        serviceName = orderLines.map(line => `${line.quantity}x ${line.item.name}${line.variant ? ` (${line.variant.name})` : ''}`).join(', ')
         if (text(body.coupon, 32).toUpperCase() === 'PRIMEIRO10') total = Math.round(total * 0.9)
+        if (!Number.isSafeInteger(Math.round(total * 100)) || total <= 0) return response({ error: 'O valor do pedido é inválido.' }, 400)
       } else {
         const serviceId = text(body.serviceId, 40)
         const appointment = validDate(body.scheduledAt)
@@ -397,9 +352,16 @@ export async function POST(request) {
       const createBooking = async tx => {
         if (isProductOrder && !isBurger) {
           for (const line of orderLines) {
-            const [updated] = await tx.update(products).set({ stock: sql`${products.stock} - ${line.quantity}` })
-              .where(and(eq(products.id, line.item.id), eq(products.business_id, business.id), eq(products.published, true), gte(products.stock, line.quantity)))
-              .returning({ id: products.id })
+            const [publishedProduct] = await tx.select({ id: products.id }).from(products)
+              .where(and(eq(products.id, line.item.id), eq(products.business_id, business.id), eq(products.published, true))).limit(1)
+            if (!publishedProduct) throw Object.assign(new Error('PRODUCT_UNAVAILABLE'), { code: 'INSUFFICIENT_STOCK' })
+            const [updated] = line.variant
+              ? await tx.update(productVariants).set({ stock: sql`${productVariants.stock} - ${line.quantity}` })
+                .where(and(eq(productVariants.id, line.variant.id), eq(productVariants.product_id, line.item.id), gte(productVariants.stock, line.quantity)))
+                .returning({ id: productVariants.id })
+              : await tx.update(products).set({ stock: sql`${products.stock} - ${line.quantity}` })
+                .where(and(eq(products.id, line.item.id), eq(products.business_id, business.id), eq(products.published, true), gte(products.stock, line.quantity)))
+                .returning({ id: products.id })
             if (!updated) throw Object.assign(new Error('INSUFFICIENT_STOCK'), { code: 'INSUFFICIENT_STOCK' })
           }
         }
@@ -417,6 +379,21 @@ export async function POST(request) {
         return created
       }
       const created = isProductOrder ? await db.transaction(createBooking) : await createBooking(db)
+      if (isStripeCheckout) {
+        const origin = request.headers.get('origin') || new URL(request.url).origin
+        const session = await getStripe().checkout.sessions.create({
+          mode: 'payment',
+          line_items: [{ price_data: { currency: business.currency.toLowerCase(), product_data: { name: `Pedido em ${business.name}`, description: serviceName.slice(0, 500) }, unit_amount: Math.round(total * 100) }, quantity: 1 }],
+          customer_email: email || undefined,
+          client_reference_id: created.id,
+          payment_intent_data: { transfer_data: { destination: business.stripe_account_id } },
+          metadata: { bookingId: created.id, businessId: business.id },
+          success_url: `${origin}/checkout/success?session_id={CHECKOUT_SESSION_ID}&business=${encodeURIComponent(business.slug)}`,
+          cancel_url: `${origin}/b/${business.slug}?payment=cancelled`,
+        }, { idempotencyKey: `burger-order-${requestId}` })
+        if (!session.url) return response({ error: 'O Stripe não devolveu um endereço seguro para o checkout.' }, 502)
+        return response({ url: session.url, bookingId: created.id }, 201)
+      }
       return response({ booking: created }, 201)
     }
 
@@ -651,9 +628,14 @@ export async function POST(request) {
       const price = Number(body.price)
       const stock = Number(body.stock)
       const imageUrl = text(body.imageUrl, 2048)
-      if (!name || !Number.isFinite(price) || price <= 0 || !Number.isSafeInteger(stock) || stock < 0 || stock > 1_000_000) return response({ error: 'Informe nome, preço e quantidade válida em estoque.' }, 400)
+      const variants = normalizeProductVariants(body.variants ?? [])
+      if (!name || !Number.isFinite(price) || price <= 0 || !Number.isSafeInteger(stock) || stock < 0 || stock > 1_000_000 || !variants || variants.some(variant => variant.id)) return response({ error: 'Informe nome, preço base, estoque e variações válidas.' }, 400)
       if (imageUrl && (!imageUrl.startsWith('https://') || !imageUrl.includes('.public.blob.vercel-storage.com/'))) return response({ error: 'A imagem precisa ser enviada pelo formulário seguro da loja.' }, 400)
-      const [created] = await db.insert(products).values({ business_id: business.id, name, description: description || null, category: category || null, price: String(price), stock, image_url: imageUrl || null, published: body.published !== false }).returning()
+      const created = await db.transaction(async tx => {
+        const [product] = await tx.insert(products).values({ business_id: business.id, name, description: description || null, category: category || null, price: String(price), stock, image_url: imageUrl || null, published: body.published !== false }).returning()
+        if (variants.length) await tx.insert(productVariants).values(variants.map(variant => ({ product_id: product.id, name: variant.name, price: String(variant.price), stock: variant.stock })))
+        return product
+      })
       return response({ product: created }, 201)
     }
 
@@ -759,12 +741,32 @@ export async function PATCH(request) {
       const name = text(body.name, 120)
       const price = Number(body.price)
       const stock = Number(body.stock)
-      if (!name || !Number.isFinite(price) || price <= 0 || !Number.isSafeInteger(stock) || stock < 0 || stock > 1_000_000 || typeof body.published !== 'boolean') return response({ error: 'Revise o nome, preço, estoque e publicação.' }, 400)
+      const variants = body.variants === undefined ? undefined : normalizeProductVariants(body.variants)
+      if (!name || !Number.isFinite(price) || price <= 0 || !Number.isSafeInteger(stock) || stock < 0 || stock > 1_000_000 || typeof body.published !== 'boolean' || (body.variants !== undefined && !variants)) return response({ error: 'Revise nome, preço, estoque e variações.' }, 400)
       const imageUrl = body.imageUrl === undefined ? undefined : text(body.imageUrl, 2048)
       if (imageUrl && (!imageUrl.startsWith('https://') || !imageUrl.includes('.public.blob.vercel-storage.com/'))) return response({ error: 'A imagem precisa ser enviada pelo formulário seguro da loja.' }, 400)
-      const [updated] = await db.update(products).set({ name, price: String(price), stock, published: body.published, ...(imageUrl !== undefined ? { image_url: imageUrl || null } : {}) })
-        .where(and(eq(products.id, body.id), eq(products.business_id, business.id))).returning({ id: products.id })
-      if (!updated) return response({ error: 'Produto não encontrado.' }, 404)
+      const result = await db.transaction(async tx => {
+        const existingVariants = variants === undefined ? [] : await tx.select({ id: productVariants.id }).from(productVariants).where(eq(productVariants.product_id, body.id))
+        const existingIds = new Set(existingVariants.map(variant => variant.id))
+        if (variants?.some(variant => variant.id && !existingIds.has(variant.id))) return 'invalid-variants'
+        const [updated] = await tx.update(products).set({ name, price: String(price), stock, published: body.published, ...(imageUrl !== undefined ? { image_url: imageUrl || null } : {}) })
+          .where(and(eq(products.id, body.id), eq(products.business_id, business.id))).returning({ id: products.id })
+        if (!updated) return 'missing-product'
+        if (variants !== undefined) {
+          const retainedIds = new Set(variants.filter(variant => variant.id).map(variant => variant.id))
+          for (const existingVariant of existingVariants) {
+            if (!retainedIds.has(existingVariant.id)) await tx.delete(productVariants).where(and(eq(productVariants.id, existingVariant.id), eq(productVariants.product_id, body.id)))
+          }
+          for (const variant of variants) {
+            const values = { name: variant.name, price: String(variant.price), stock: variant.stock }
+            if (variant.id) await tx.update(productVariants).set(values).where(and(eq(productVariants.id, variant.id), eq(productVariants.product_id, body.id)))
+            else await tx.insert(productVariants).values({ product_id: body.id, ...values })
+          }
+        }
+        return 'ok'
+      })
+      if (result === 'invalid-variants') return response({ error: 'Uma variação não pertence a este produto. Atualize a página e tente novamente.' }, 400)
+      if (result === 'missing-product') return response({ error: 'Produto não encontrado.' }, 404)
       return response({ ok: true })
     }
 
@@ -817,6 +819,8 @@ export async function DELETE(request) {
         await tx.delete(invoices).where(eq(invoices.business_id, business.id))
         await tx.delete(businessNotifications).where(eq(businessNotifications.business_id, business.id))
         await tx.delete(bookings).where(eq(bookings.business_id, business.id))
+        const businessProducts = await tx.select({ id: products.id }).from(products).where(eq(products.business_id, business.id))
+        if (businessProducts.length) await tx.delete(productVariants).where(inArray(productVariants.product_id, businessProducts.map(product => product.id)))
         await tx.delete(products).where(eq(products.business_id, business.id))
         await tx.delete(services).where(eq(services.business_id, business.id))
         await tx.delete(businessSubscriptions).where(eq(businessSubscriptions.business_id, business.id))
@@ -835,7 +839,13 @@ export async function DELETE(request) {
     if (!business) return response({ error: 'Negócio não encontrado.' }, 404)
     if (business.status === 'blocked') return response({ error: 'A conta está bloqueada. Consulte as notificações no painel.' }, 403)
     if (action === 'product') {
-      const [deleted] = await db.delete(products).where(and(eq(products.id, id), eq(products.business_id, business.id))).returning({ id: products.id })
+      const deleted = await db.transaction(async tx => {
+        const [product] = await tx.select({ id: products.id }).from(products).where(and(eq(products.id, id), eq(products.business_id, business.id))).limit(1)
+        if (!product) return false
+        await tx.delete(productVariants).where(eq(productVariants.product_id, product.id))
+        await tx.delete(products).where(and(eq(products.id, product.id), eq(products.business_id, business.id)))
+        return true
+      })
       if (!deleted) return response({ error: 'Produto não encontrado.' }, 404)
     } else {
       await db.delete(services).where(and(eq(services.id, id), eq(services.business_id, business.id)))
