@@ -8,11 +8,11 @@ import MarketplaceVendorCard from './marketplace-vendor-card'
 import SiteHeader from './site-header'
 
 const categories = [
-  { id: 'all', label: 'Todos' },
+  { id: 'all', label: 'Todas as lojas' },
+  { id: 'ecommerce', label: 'E-commerce' },
+  { id: 'hamburgueria', label: 'Restaurantes' },
   { id: 'barbearia', label: 'Barbearias' },
   { id: 'clinica', label: 'Clínicas' },
-  { id: 'hamburgueria', label: 'Hamburguerias' },
-  { id: 'ecommerce', label: 'E-commerce' },
 ]
 
 export default function PublicMarketplace() {
@@ -37,13 +37,13 @@ export default function PublicMarketplace() {
       <main>
         <section className="market-hero">
           <div className="market-hero-content">
-            <span className="market-eyebrow"><Store aria-hidden="true" /> Serviços, lojas e restaurantes</span>
-            <h1>Encontre serviços e produtos.<br /><span>Consulte. Escolha. Peça.</span></h1>
-            <p>Pesquise vendedores, consulte preços e faça pedidos sem criar uma conta.</p>
+            <span className="market-eyebrow"><ShoppingBag aria-hidden="true" /> Marketplace de lojas locais</span>
+            <h1>Descubra produtos<br /><span>que chegam até si.</span></h1>
+            <p>Explore lojas locais, compare produtos e encontre tudo num só lugar.</p>
             <div className="market-search-wrap">
               <Search aria-hidden="true" />
               <label className="sr-only" htmlFor="marketplace-search">Pesquisar negócios, serviços ou cidade</label>
-              <input id="marketplace-search" type="search" placeholder="Pesquisar negócio, serviço ou cidade" value={query} onChange={event => setQuery(event.target.value)} />
+              <input id="marketplace-search" type="search" placeholder="Pesquisar produtos, lojas ou cidade" value={query} onChange={event => setQuery(event.target.value)} />
               <a href="#negocios" className="market-search-button" aria-label="Ver negócios"><ArrowDown aria-hidden="true" /></a>
             </div>
             <div className="market-trust"><ShieldCheck aria-hidden="true" /><span>Os catálogos são públicos. Apenas os vendedores precisam de conta.</span></div>
@@ -67,12 +67,12 @@ export default function PublicMarketplace() {
                 </button>
               ))}
             </div>
-            <p className="market-results-count" aria-live="polite">{visibleVendors.length} {visibleVendors.length === 1 ? 'negócio' : 'negócios'}</p>
+            <p className="market-results-count" aria-live="polite">{visibleVendors.length} {visibleVendors.length === 1 ? (category === 'all' ? 'negócio' : 'loja') : (category === 'all' ? 'negócios' : 'lojas')}</p>
           </div>
 
           <div className="market-section-heading">
-            <div><span className="market-section-kicker">Catálogos publicados</span><h2>Vendedores e produtos</h2></div>
-            <p>Consulte serviços, menus e produtos disponíveis.</p>
+            <div><span className="market-section-kicker">Seleção de lojas</span><h2>Compre em negócios locais</h2></div>
+            <p>Produtos e catálogos atualizados diretamente pelos vendedores.</p>
           </div>
 
           {isLoading ? (
