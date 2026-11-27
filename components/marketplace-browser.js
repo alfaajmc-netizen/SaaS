@@ -42,7 +42,7 @@ export default function PublicMarketplace() {
             <p>Explore lojas locais, compare produtos e encontre tudo num só lugar.</p>
             <div className="market-search-wrap">
               <Search aria-hidden="true" />
-              <label className="sr-only" htmlFor="marketplace-search">Pesquisar negócios, serviços ou cidade</label>
+              <label className="sr-only" htmlFor="marketplace-search">Pesquisar produtos, lojas ou cidade</label>
               <input id="marketplace-search" type="search" placeholder="Pesquisar produtos, lojas ou cidade" value={query} onChange={event => setQuery(event.target.value)} />
               <a href="#negocios" className="market-search-button" aria-label="Ver negócios"><ArrowDown aria-hidden="true" /></a>
             </div>
