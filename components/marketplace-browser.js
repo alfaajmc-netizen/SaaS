@@ -87,21 +87,20 @@ export default function PublicMarketplace() {
 
       <header className={styles.header}>
         <Link className={styles.brand} href="/" aria-label="UniMarket, início">
-          <span className={styles.brandMark}><ShoppingCart aria-hidden="true" /></span>
-          <span className={styles.brandCopy}><strong>Uni<span>Market</span></strong><small>Tudo o que você precisa, num só lugar!</small></span>
+          <span className={styles.brandCopy}><strong>Uni<span>Market</span></strong></span>
         </Link>
-        <div className={styles.headerActions}>
-          <a className={styles.iconButton} href="#lojas" aria-label="Ver novidades"><Bell aria-hidden="true" /><span className={styles.notificationDot} /></a>
-          <Link className={`${styles.iconButton} ${styles.profileButton}`} href="/login" aria-label="Entrar na sua conta"><UserRound aria-hidden="true" /></Link>
-        </div>
-      </header>
-
-      <main className={styles.main}>
         <div className={styles.searchBar}>
           <Search aria-hidden="true" />
           <label className="sr-only" htmlFor="marketplace-search">Pesquisar produtos ou serviços</label>
           <input id="marketplace-search" type="search" placeholder="Pesquisar produtos ou serviços..." value={query} onChange={event => setQuery(event.target.value)} />
         </div>
+        <div className={styles.headerActions}>
+          <a className={styles.iconButton} href="#lojas" aria-label="Ver notificações"><Bell aria-hidden="true" /><span className={styles.notificationDot} /></a>
+          <Link className={`${styles.iconButton} ${styles.profileButton}`} href="/login" aria-label="Entrar na sua conta"><UserRound aria-hidden="true" /></Link>
+        </div>
+      </header>
+
+      <main className={styles.main}>
 
         <section className={styles.hero} aria-labelledby="hero-title">
           <Image className={styles.heroImage} src="/unimarket-hero.png" alt="" fill priority sizes="(max-width: 700px) 100vw, 1200px" />
