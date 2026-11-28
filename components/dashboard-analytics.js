@@ -32,10 +32,11 @@ function formatDate(date, period, locale) {
 }
 
 export default function DashboardAnalytics({ bookings, businessType, completedStatus, currency = 'AOA', country }) {
-  const locale = countryByCode[country]?.locale || 'pt-PT'
-  const formatCurrency = value => kz(value, currency, country)
-  const currencyDisplay = ['ARS', 'COP', 'CAD'].includes(currency) ? 'code' : 'symbol'
-  const compactCurrency = value => new Intl.NumberFormat(locale, { style: 'currency', currency, currencyDisplay, notation: 'compact', maximumFractionDigits: 1 }).format(value)
+  const locale = countryByCode[country]?.locale || 'en-US'
+  const displayCurrency = currency === 'AOA' && country !== 'AO' ? (countryByCode[country]?.currency || 'USD') : currency
+  const formatCurrency = value => kz(value, displayCurrency, country)
+  const currencyDisplay = ['ARS', 'COP', 'CAD'].includes(displayCurrency) ? 'code' : 'symbol'
+  const compactCurrency = value => new Intl.NumberFormat(locale, { style: 'currency', currency: displayCurrency, currencyDisplay, notation: 'compact', maximumFractionDigits: 1 }).format(value)
   const [period, setPeriod] = useState(7)
   const analytics = useMemo(() => {
     const today = new Date()
@@ -185,7 +186,7 @@ export default function DashboardAnalytics({ bookings, businessType, completedSt
           <div className="analytics-card-heading">
             <div>
               <h4>{businessType === 'ecommerce' ? 'Pedidos com maior faturação' : businessType === 'hamburgueria' ? 'Itens com maior faturação' : 'Serviços com maior faturação'}</h4>
-              <p>Faturação (Kz) por serviço ou pedido concluído</p>
+              <p>Faturação ({displayCurrency}) por serviço ou pedido concluído</p>
             </div>
           </div>
           {analytics.services.length ? (

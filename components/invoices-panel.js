@@ -244,7 +244,7 @@ export default function InvoicesPanel({ business, bookings = [] }) {
             <label>Quantidade
               <input type="number" min="1" max="100" step="1" required value={form.quantity} onChange={event => updateField('quantity', event.target.value)} />
             </label>
-            <label>Preço unitário (Kz)
+            <label>Preço unitário ({business.currency === 'AOA' && business.country === 'AO' ? 'Kz' : business.currency || 'USD'})
               <input type="number" min="0" step="0.01" required value={form.unitPrice} onChange={event => updateField('unitPrice', event.target.value)} />
             </label>
           </div>}
