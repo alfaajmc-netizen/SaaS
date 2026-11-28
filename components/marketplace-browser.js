@@ -84,11 +84,9 @@ export default function PublicMarketplace() {
         <Link className={styles.brand} href="/" aria-label="UniMarket, início">
           <span className={styles.brandCopy}><strong>Uni<span>Market</span></strong></span>
         </Link>
-        <div className={styles.searchBar}>
+        <Link className={`${styles.iconButton} ${styles.searchButton}`} href="/pesquisar" aria-label="Pesquisar produtos, serviços e lojas">
           <Search aria-hidden="true" />
-          <label className="sr-only" htmlFor="marketplace-search">Pesquisar produtos ou serviços</label>
-          <input id="marketplace-search" type="search" placeholder="Pesquisar produtos ou serviços..." value={query} onChange={event => setQuery(event.target.value)} />
-        </div>
+        </Link>
         <div className={styles.headerActions}>
           <a className={styles.iconButton} href="#lojas" aria-label="Ver notificações"><Bell aria-hidden="true" /><span className={styles.notificationDot} /></a>
           <Link className={`${styles.iconButton} ${styles.profileButton}`} href="/login" aria-label="Entrar na sua conta"><UserRound aria-hidden="true" /></Link>
