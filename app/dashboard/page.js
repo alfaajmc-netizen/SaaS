@@ -13,6 +13,8 @@ import DashboardAnalytics from '../../components/dashboard-analytics'
 import StripeConnectPanel from '../../components/stripe-connect-panel'
 import ManualPaymentsPanel from '../../components/manual-payments-panel'
 import BusinessSetup from '../../components/business-setup'
+import BusinessOwnerProfile from '../../components/business-owner-profile'
+import DashboardNotifications from '../../components/dashboard-notifications'
 
 async function loadDashboard(path) {
   try {
@@ -28,7 +30,7 @@ export default function Dash() {
   const { data, error, mutate, isLoading } = useSWR('/api/data?resource=dashboard', loadDashboard, { shouldRetryOnError: false })
   useEffect(() => {
     const requestedTab = new URLSearchParams(window.location.search).get('tab')
-    if (['hoje', 'ag', 'cli', 'sv', 'prod', 'lk', 'inv', 'plan', 'payments'].includes(requestedTab)) setTab(requestedTab)
+    if (['hoje', 'ag', 'cli', 'sv', 'prod', 'lk', 'inv', 'plan', 'payments', 'notifications', 'profile'].includes(requestedTab)) setTab(requestedTab)
   }, [])
   const b = data?.business, bk = data?.bookings || [], sv = data?.services || [], products = data?.products || [], notifications = data?.notifications || []
   if (isLoading) return <div className="wrap">A carregar…</div>
@@ -41,8 +43,21 @@ export default function Dash() {
   const link = typeof window !== 'undefined' ? `${location.origin}/b/${b.slug}` : ''
   const clients = Object.values(bk.reduce((m, r) => { const c = m[r.phone || r.customer] ||= { n: r.customer, p: r.phone, v: 0, f: 0 }; r.status === D && c.v++; r.status === 'Faltou' && c.f++; return m }, {}))
   const visibleBookings = bk.filter(r => !day || new Date(r.scheduled_at).toLocaleDateString('en-CA') === day)
-  const request = async (path, options) => { setErr(''); try { await apiRequest(path, options); await mutate() } catch (failure) { setErr(failure.message) } }
+  const request = async (path, options) => {
+    setErr('')
+    try {
+      await apiRequest(path, options)
+      await mutate()
+      return true
+    } catch (failure) {
+      setErr(failure.message)
+      return false
+    }
+  }
   const markNotificationsRead = () => request('/api/data', { method: 'PATCH', body: jsonBody({ action: 'policy-notifications-read' }) })
+  const setNotificationRead = (id, read) => request('/api/data', { method: 'PATCH', body: jsonBody({ action: 'notification-status', id, read }) })
+  const deleteNotification = id => request(`/api/data?action=notification&id=${encodeURIComponent(id)}`, { method: 'DELETE' })
+  const saveOwnerProfile = values => request('/api/data', { method: 'PATCH', body: jsonBody({ action: 'owner-profile', ...values }) })
   const add = async () => {
     const service = sv.find(x => x.id === n.serviceId) || sv[0]
     if (!n.customer || !service) return setErr('Preencha o cliente e selecione um serviço.')
@@ -53,13 +68,13 @@ export default function Dash() {
   const wa = r => `https://wa.me/${(r.phone || '').replace(/\D/g, '')}?text=${encodeURIComponent(`Olá ${r.customer}, ${r.status === 'Saiu para entrega' ? 'o teu pedido saiu para entrega!' : 'lembrete: ' + r.service + ' em ' + new Date(r.scheduled_at).toLocaleString('pt-PT')} – ${b.name}`)}`
   if (b.status === 'blocked') return <div className="wrap policy-locked"><div className="row"><h2>{b.name}</h2><button className="g s" onClick={async () => { await authClient.signOut(); location.href = '/' }}>Sair</button></div>
     <section className="card policy-blocked-notice" role="alert"><h2>Conta bloqueada</h2><p>O acesso às ferramentas do negócio foi suspenso por violação da política da plataforma.</p>{b.policy_reason && <p><b>Motivo:</b> {b.policy_reason}</p>}<p>Consulte os avisos abaixo para ver as comunicações recebidas.</p></section>
-    <section className="card policy-notices" aria-label="Avisos da plataforma"><h3>Avisos da plataforma</h3>{notifications.map(item => <article className={`policy-notice policy-notice--${item.kind}`} key={item.id}><b>{item.kind === 'warning' ? 'Advertência' : item.kind === 'unblocked' ? 'Conta reativada' : 'Notificação'}</b><p>{item.message}</p><time dateTime={item.created_at}>{new Date(item.created_at).toLocaleString('pt-PT')}</time></article>)}</section>
+    <DashboardNotifications notifications={notifications} onMark={setNotificationRead} onDelete={deleteNotification} onMarkAll={markNotificationsRead} />
+    <div className="er" role="status">{err}</div>
   </div>
   return <div className="wrap" style={{ '--ac': C.color }}>
     <div className="row"><h2>{C.icon} {b.name}</h2><button className="g s" onClick={async () => { await authClient.signOut(); location.href = '/' }}>Sair</button></div>
     <CheckoutReturnStatus />
-    {!!notifications.length && <section className="card policy-notices" aria-label="Avisos da plataforma"><div className="row"><h3>Avisos da plataforma</h3>{notifications.some(item => !item.read_at) && <button type="button" className="g s" onClick={markNotificationsRead}>Marcar como lidos</button>}</div>{notifications.map(item => <article className={`policy-notice policy-notice--${item.kind}`} key={item.id}><b>{item.kind === 'warning' ? 'Advertência da plataforma' : item.kind === 'unblocked' ? 'Conta reativada' : 'Notificação'}</b><p>{item.message}</p><time dateTime={item.created_at}>{new Date(item.created_at).toLocaleString('pt-PT')}</time></article>)}</section>}
-    <div className="tabs">{[['hoje', 'Hoje'], ['ag', b.type === 'hamburgueria' || b.type === 'ecommerce' ? 'Pedidos e entregas' : 'Agenda'], ['cli', 'Clientes'], ...(b.type !== 'ecommerce' ? [['sv', b.type === 'hamburgueria' ? 'Cardápio' : 'Serviços']] : []), ['prod', 'Produtos e estoque'], ['lk', 'Link público'], ['inv', 'Faturas'], ['plan', 'Plano premium'], ['payments', 'Pagamentos']].map(([i, l]) => <button key={i} className={tab === i ? 'on' : ''} onClick={() => setTab(i)}>{l}</button>)}</div>
+    <div className="tabs">{[['hoje', 'Hoje'], ['ag', b.type === 'hamburgueria' || b.type === 'ecommerce' ? 'Pedidos e entregas' : 'Agenda'], ['cli', 'Clientes'], ...(b.type !== 'ecommerce' ? [['sv', b.type === 'hamburgueria' ? 'Cardápio' : 'Serviços']] : []), ['prod', 'Produtos e estoque'], ['lk', 'Link público'], ['inv', 'Faturas'], ['plan', 'Plano premium'], ['payments', 'Pagamentos'], ['notifications', `Notificações${notifications.some(item => !item.read_at) ? ` (${notifications.filter(item => !item.read_at).length})` : ''}`], ['profile', 'Perfil']].map(([i, l]) => <button key={i} className={tab === i ? 'on' : ''} onClick={() => setTab(i)}>{l}</button>)}</div>
     {tab === 'hoje' && <><div className="k"><div><small>Hoje</small><b>{tb.length}</b></div><div><small>Faturou hoje</small><b>{money(tb.filter(r => r.status === D).reduce((s, r) => s + Number(r.price), 0))}</b></div><div><small>{b.type === 'hamburgueria' ? 'Em entrega' : 'Faltas'}</small><b>{b.type === 'hamburgueria' ? bk.filter(r => r.status === 'Saiu para entrega').length : bk.filter(r => r.status === 'Faltou').length}</b></div></div>
       <DashboardAnalytics bookings={bk} businessType={b.type} completedStatus={D} currency={b.currency} country={b.country} /></>}
     {tab === 'ag' && <><div className="card"><h3>{b.type === 'hamburgueria' ? 'Resumo de entregas' : 'Nova marcação'}</h3>{b.type === 'hamburgueria' ? <p>Atualize os pedidos entre Novo, Em preparo, Saiu para entrega e Entregue. Use o WhatsApp para coordenar a entrega com o cliente.</p> : <><label>Cliente<input value={n.customer || ''} onChange={e => setNew({ ...n, customer: e.target.value })} /></label><label>Telefone<input value={n.phone || ''} onChange={e => setNew({ ...n, phone: e.target.value })} /></label>
@@ -73,6 +88,8 @@ export default function Dash() {
     {tab === 'inv' && <InvoicesPanel business={b} bookings={bk} />}
     {tab === 'plan' && <BillingPanel business={b} plans={data?.plans || []} subscription={data?.subscription} onRefresh={mutate} />}
     {tab === 'payments' && <><ManualPaymentsPanel business={b} bookings={bk} onRefresh={mutate} /><StripeConnectPanel business={b} /></>}
+    {tab === 'notifications' && <DashboardNotifications notifications={notifications} onMark={setNotificationRead} onDelete={deleteNotification} onMarkAll={markNotificationsRead} />}
+    {tab === 'profile' && <BusinessOwnerProfile owner={data?.owner} business={b} onSave={saveOwnerProfile} />}
     <div className="er" role="status">{err}</div>
   </div>
 }
