@@ -4,7 +4,7 @@ import Image from 'next/image'
 import Link from 'next/link'
 import { useMemo, useState } from 'react'
 import useSWR from 'swr'
-import { ArrowRight, Bell, Check, ChevronRight, Grid2X2, Heart, House, Menu, Search, ShoppingBag, ShoppingCart, Scissors, Stethoscope, UserRound, UtensilsCrossed } from 'lucide-react'
+import { ArrowRight, Bell, ChevronRight, Grid2X2, Heart, House, Menu, Search, ShoppingBag, ShoppingCart, Scissors, Stethoscope, UserRound, UtensilsCrossed } from 'lucide-react'
 import { apiRequest } from '../lib/api'
 import { N, kz } from '../lib/niches'
 import MarketplaceVendorCard from './marketplace-vendor-card'
@@ -29,7 +29,7 @@ function listingFor(vendor) {
 export default function PublicMarketplace() {
   const [category, setCategory] = useState('all')
   const [query, setQuery] = useState('')
-  const [showAll, setShowAll] = useState(false)
+  const [showAll, setShowAll] = useState(true)
   const [favoritesOnly, setFavoritesOnly] = useState(false)
   const [favorites, setFavorites] = useState(() => new Set())
   const { data, error, isLoading, mutate } = useSWR('/api/data?resource=marketplace', apiRequest)
@@ -80,11 +80,6 @@ export default function PublicMarketplace() {
 
   return (
     <div className={styles.page} id="topo">
-      <div className={styles.statusBar} aria-hidden="true">
-        <span>9:41</span>
-        <span className={styles.statusIcons}><span className={styles.signal}><i /><i /><i /><i /></span><span className={styles.wifi} /><span className={styles.battery}><i /></span></span>
-      </div>
-
       <header className={styles.header}>
         <Link className={styles.brand} href="/" aria-label="UniMarket, início">
           <span className={styles.brandCopy}><strong>Uni<span>Market</span></strong></span>
