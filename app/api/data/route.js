@@ -176,6 +176,7 @@ export async function GET(request) {
         city: businesses.city,
         whatsapp: businesses.whatsapp,
         hours: businesses.hours,
+        payment_methods: businesses.payment_methods,
         stripe_account_id: businesses.stripe_account_id,
       }).from(businesses).where(and(eq(businesses.slug, slug), eq(businesses.status, 'active'))).limit(1)
       if (!business) return response({ business: null, services: [] })
@@ -300,6 +301,12 @@ export async function POST(request) {
       const isBurger = business.type === 'hamburgueria'
       const isProductOrder = isBurger || business.type === 'ecommerce' || (Array.isArray(body.items) && body.items.length > 0)
       const items = Array.isArray(body.items) ? body.items : []
+      const paymentMethods = Array.isArray(business.payment_methods) ? business.payment_methods : []
+      const selectedPaymentMethod = paymentMethods.find(method => method.id === text(body.paymentMethodId, 80))
+      const manualPayment = Boolean(selectedPaymentMethod && ['bank_transfer', 'unitel_money'].includes(selectedPaymentMethod.type))
+      const paymentReference = text(body.paymentReference, 120)
+      if (body.paymentMethodId && !selectedPaymentMethod) return response({ error: 'O método de pagamento já não está disponível.' }, 409)
+      if (manualPayment && !paymentReference && body.hasPaymentProof !== true) return response({ error: 'Informe o número da ordem de transferência ou anexe o comprovativo PDF.' }, 400)
       if (isProductOrder && (!items.length || !address)) return response({ error: 'Escolha itens e informe a morada de entrega.' }, 400)
       if (isStripeCheckout && (!isBurger || !process.env.STRIPE_SECRET_KEY || !business.stripe_account_id)) return response({ error: 'O checkout Stripe não está disponível para este vendedor.' }, 409)
       const connectedAccount = isStripeCheckout ? await getStripe().accounts.retrieve(business.stripe_account_id) : null
@@ -374,7 +381,9 @@ export async function POST(request) {
           scheduled_at: scheduledAt,
           status: N[business.type]?.status[0] || 'Novo',
           address: isProductOrder ? address : null,
-          payment: isProductOrder ? text(body.payment, 80) || null : null,
+          payment: isProductOrder ? (selectedPaymentMethod?.label || text(body.payment, 80) || null) : null,
+          payment_reference: manualPayment ? paymentReference || null : null,
+          payment_status: manualPayment ? (paymentReference ? 'under_review' : 'awaiting_proof') : 'unpaid',
         }).returning()
         return created
       }
@@ -694,6 +703,44 @@ export async function PATCH(request) {
     }
     if (business.status === 'blocked') return response({ error: 'A conta está bloqueada. Consulte as notificações no painel.' }, 403)
 
+    if (action === 'payment-methods') {
+      if (!Array.isArray(body.methods) || body.methods.length > 6) return response({ error: 'Pode configurar até seis métodos de pagamento.' }, 400)
+      const ids = new Set()
+      const methods = body.methods.map(method => {
+        if (!method || typeof method !== 'object' || Array.isArray(method)) return null
+        const id = text(method.id, 80)
+        const type = text(method.type, 30)
+        if (!id || ids.has(id)) return null
+        ids.add(id)
+        if (type === 'bank_transfer') {
+          const bankName = text(method.bankName, 100)
+          const iban = text(method.iban, 64).replaceAll(' ', '').toUpperCase()
+          const accountName = text(method.accountName, 100)
+          if (!bankName || !/^[A-Z0-9]{10,34}$/i.test(iban) || !accountName) return null
+          return { id, type, label: `Transferência bancária · ${bankName}`, bankName, iban, accountName, instructions: text(method.instructions, 500) }
+        }
+        if (type === 'unitel_money' && business.country === 'AO') {
+          const phone = text(method.phone, 24)
+          if (!/^\+?[0-9][0-9 -]{7,20}$/.test(phone)) return null
+          return { id, type, label: `Unitel Money · ${phone}`, phone, entity: '930', instructions: text(method.instructions, 500) }
+        }
+        return null
+      })
+      if (methods.some(method => !method)) return response({ error: 'Revise os dados dos métodos de pagamento.' }, 400)
+      await db.update(businesses).set({ payment_methods: methods }).where(and(eq(businesses.id, business.id), eq(businesses.owner, auth.user.id)))
+      return response({ methods })
+    }
+
+    if (action === 'manual-payment-status') {
+      const bookingId = text(body.bookingId, 40)
+      const paymentStatus = text(body.paymentStatus, 20)
+      if (!validUuid(bookingId) || !['paid', 'rejected'].includes(paymentStatus)) return response({ error: 'Estado ou pedido de pagamento inválido.' }, 400)
+      const [updated] = await db.update(bookings).set({ payment_status: paymentStatus })
+        .where(and(eq(bookings.id, bookingId), eq(bookings.business_id, business.id), eq(bookings.payment_status, 'under_review'))).returning({ id: bookings.id })
+      if (!updated) return response({ error: 'Não existe um comprovativo pendente para este pedido.' }, 404)
+      return response({ ok: true })
+    }
+
     if (action === 'invoice-paid') {
       if (!validUuid(body.id)) return response({ error: 'Fatura inválida.' }, 400)
       const [updated] = await db.update(invoices).set({ status: 'paid', paid_at: new Date() })
@@ -710,9 +757,9 @@ export async function PATCH(request) {
     if (action === 'booking-status') {
       const status = text(body.status, 40)
       if (!validUuid(body.id) || !N[business.type]?.status.includes(status)) return response({ error: 'Estado de marcação/pedido inválido.' }, 400)
-      const [booking] = await db.select({ payment: bookings.payment }).from(bookings).where(and(eq(bookings.id, body.id), eq(bookings.business_id, business.id))).limit(1)
+      const [booking] = await db.select({ payment: bookings.payment, payment_status: bookings.payment_status }).from(bookings).where(and(eq(bookings.id, body.id), eq(bookings.business_id, business.id))).limit(1)
       if (!booking) return response({ error: 'Marcação ou pedido não encontrado.' }, 404)
-      if (booking.payment?.startsWith('Stripe · pendente')) return response({ error: 'Este pedido ainda aguarda confirmação do pagamento.' }, 409)
+      if (booking.payment?.startsWith('Stripe · pendente') || ['awaiting_proof', 'under_review'].includes(booking.payment_status)) return response({ error: 'Este pedido aguarda confirmação do pagamento.' }, 409)
       await db.update(bookings).set({ status }).where(and(eq(bookings.id, body.id), eq(bookings.business_id, business.id)))
       return response({ ok: true })
     }

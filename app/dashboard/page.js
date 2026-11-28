@@ -11,6 +11,7 @@ import ProductManager from '../../components/product-manager'
 import ServiceManager from '../../components/service-manager'
 import DashboardAnalytics from '../../components/dashboard-analytics'
 import StripeConnectPanel from '../../components/stripe-connect-panel'
+import ManualPaymentsPanel from '../../components/manual-payments-panel'
 import BusinessSetup from '../../components/business-setup'
 
 async function loadDashboard(path) {
@@ -71,7 +72,7 @@ export default function Dash() {
     {tab === 'lk' && <div className="card"><h3>Página pública</h3><input readOnly aria-label="Link público" value={link} /><a className="btn" href={`/b/${b.slug}`}>Abrir</a></div>}
     {tab === 'inv' && <InvoicesPanel business={b} bookings={bk} />}
     {tab === 'plan' && <BillingPanel business={b} plans={data?.plans || []} subscription={data?.subscription} onRefresh={mutate} />}
-    {tab === 'payments' && <StripeConnectPanel business={b} />}
+    {tab === 'payments' && <><ManualPaymentsPanel business={b} bookings={bk} onRefresh={mutate} /><StripeConnectPanel business={b} /></>}
     <div className="er" role="status">{err}</div>
   </div>
 }
