@@ -1,3 +1,4 @@
+import Image from 'next/image'
 import Link from 'next/link'
 import { ArrowUpRight, Clock3, MapPin, Scissors, ShoppingBag, Stethoscope, Store, UtensilsCrossed } from 'lucide-react'
 import { N, kz } from '../lib/niches'
@@ -19,7 +20,7 @@ export default function MarketplaceVendorCard({ vendor }) {
   return (
     <article className="vendor-card" style={{ '--vendor-accent': category?.color || '#446451' }}>
       <div className="vendor-card-top">
-        <span className="vendor-icon"><Icon aria-hidden="true" /></span>
+        {vendor.logo_url ? <Image className="vendor-logo" src={vendor.logo_url} alt={`Logo de ${vendor.name}`} width={56} height={56} unoptimized /> : <span className="vendor-icon"><Icon aria-hidden="true" /></span>}
         <span className="vendor-category">{category?.name || 'Negócio local'}</span>
       </div>
       <h3>{vendor.name}</h3>

@@ -222,12 +222,13 @@ export async function GET(request) {
       const auth = await currentUser(request)
       if (!auth) return response({ error: 'Sessão expirada. Entre novamente.' }, 401)
       const business = await businessForOwner(auth.user.id)
-      if (!business) return response({ business: null, bookings: [], services: [], products: [], plans: [], subscription: null, notifications: [] })
+      if (!business) return response({ business: null, bookings: [], services: [], products: [], plans: [], subscription: null, notifications: [], owner: { name: auth.user.name, email: auth.user.email } })
+      const owner = { name: auth.user.name, email: auth.user.email }
       if (business.status === 'blocked') {
         const notificationRows = await db.select().from(businessNotifications)
           .where(and(eq(businessNotifications.business_id, business.id), eq(businessNotifications.owner_id, auth.user.id)))
           .orderBy(desc(businessNotifications.created_at)).limit(30)
-        return response({ business, bookings: [], services: [], products: [], plans: [], subscription: null, notifications: notificationRows })
+        return response({ business, bookings: [], services: [], products: [], plans: [], subscription: null, notifications: notificationRows, owner })
       }
       const [bookingRows, serviceRows, productRows, planRows, subscriptionRows, notificationRows] = await Promise.all([
         db.select().from(bookings).where(eq(bookings.business_id, business.id)).orderBy(desc(bookings.scheduled_at)),
@@ -241,7 +242,7 @@ export async function GET(request) {
           .where(and(eq(businessNotifications.business_id, business.id), eq(businessNotifications.owner_id, auth.user.id)))
           .orderBy(desc(businessNotifications.created_at)).limit(30),
       ])
-      return response({ business, bookings: bookingRows, services: serviceRows, products: await addProductVariants(productRows), plans: planRows, subscription: subscriptionRows[0] || null, notifications: notificationRows })
+      return response({ business, bookings: bookingRows, services: serviceRows, products: await addProductVariants(productRows), plans: planRows, subscription: subscriptionRows[0] || null, notifications: notificationRows, owner })
     }
 
     if (resource === 'admin') {
@@ -701,6 +702,31 @@ export async function PATCH(request) {
       ))
       return response({ ok: true })
     }
+    if (action === 'notification-status') {
+      if (!validUuid(body.id) || typeof body.read !== 'boolean') return response({ error: 'Notificação inválida.' }, 400)
+      const [updated] = await db.update(businessNotifications).set({ read_at: body.read ? new Date() : null }).where(and(
+        eq(businessNotifications.id, body.id),
+        eq(businessNotifications.business_id, business.id),
+        eq(businessNotifications.owner_id, auth.user.id),
+      )).returning({ id: businessNotifications.id })
+      if (!updated) return response({ error: 'Notificação não encontrada.' }, 404)
+      return response({ ok: true })
+    }
+    if (action === 'owner-profile') {
+      const ownerName = text(body.ownerName, 80)
+      const businessName = text(body.businessName, 100)
+      const city = text(body.city, 100)
+      const whatsapp = text(body.whatsapp, 40)
+      const hours = text(body.hours, 100)
+      if (!ownerName || !businessName) return response({ error: 'Informe o seu nome e o nome do negócio.' }, 400)
+      if (whatsapp && (whatsapp.match(/[0-9]/g) || []).length < 7) return response({ error: 'Informe um número de WhatsApp válido.' }, 400)
+      await db.transaction(async tx => {
+        await tx.update(authUsers).set({ name: ownerName, updatedAt: new Date() }).where(eq(authUsers.id, auth.user.id))
+        await tx.update(businesses).set({ name: businessName, city: city || null, whatsapp: whatsapp || null, hours: hours || null })
+          .where(and(eq(businesses.id, business.id), eq(businesses.owner, auth.user.id)))
+      })
+      return response({ ok: true })
+    }
     if (business.status === 'blocked') return response({ error: 'A conta está bloqueada. Consulte as notificações no painel.' }, 403)
 
     if (action === 'payment-methods') {
@@ -881,6 +907,18 @@ export async function DELETE(request) {
       return response({ ok: true })
     }
 
+    if (action === 'notification') {
+      if (!validUuid(id)) return response({ error: 'Notificação inválida.' }, 400)
+      const business = await businessForOwner(auth.user.id)
+      if (!business) return response({ error: 'Negócio não encontrado.' }, 404)
+      const [deleted] = await db.delete(businessNotifications).where(and(
+        eq(businessNotifications.id, id),
+        eq(businessNotifications.business_id, business.id),
+        eq(businessNotifications.owner_id, auth.user.id),
+      )).returning({ id: businessNotifications.id })
+      if (!deleted) return response({ error: 'Notificação não encontrada.' }, 404)
+      return response({ ok: true })
+    }
     if (!validUuid(id) || !['service', 'product'].includes(action)) return response({ error: 'Ação inválida.' }, 400)
     const business = await businessForOwner(auth.user.id)
     if (!business) return response({ error: 'Negócio não encontrado.' }, 404)
