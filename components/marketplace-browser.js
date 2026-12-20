@@ -4,7 +4,7 @@ import Image from 'next/image'
 import Link from 'next/link'
 import { useMemo, useState } from 'react'
 import useSWR from 'swr'
-import { ArrowRight, Bell, ChevronRight, Grid2X2, Heart, House, Menu, Search, ShoppingBag, ShoppingCart, Scissors, Stethoscope, UserRound, UtensilsCrossed } from 'lucide-react'
+import { ArrowRight, ChevronRight, Grid2X2, Heart, House, Package, Search, ShoppingBag, ShoppingCart, Scissors, Stethoscope, Store, UserRound, UtensilsCrossed } from 'lucide-react'
 import { apiRequest } from '../lib/api'
 import { N, kz } from '../lib/niches'
 import MarketplaceVendorCard from './marketplace-vendor-card'
@@ -88,7 +88,7 @@ export default function PublicMarketplace() {
           <Search aria-hidden="true" />
         </Link>
         <div className={styles.headerActions}>
-          <a className={styles.iconButton} href="#lojas" aria-label="Ver notificações"><Bell aria-hidden="true" /><span className={styles.notificationDot} /></a>
+          <a className={styles.iconButton} href="#lojas" aria-label="Ver lojas e serviços"><Store aria-hidden="true" /></a>
           <Link className={`${styles.iconButton} ${styles.profileButton}`} href="/login" aria-label="Entrar na sua conta"><UserRound aria-hidden="true" /></Link>
         </div>
       </header>
@@ -180,11 +180,11 @@ export default function PublicMarketplace() {
       </main>
 
       <nav className={styles.bottomNav} aria-label="Navegação principal">
-        <a className={styles.navItem} href="#topo" aria-current="page"><House aria-hidden="true" /><span>Início</span></a>
+        <a className={styles.navItem} href="#topo"><House aria-hidden="true" /><span>Início</span></a>
         <a className={styles.navItem} href="#categorias"><Grid2X2 aria-hidden="true" /><span>Categorias</span></a>
-        <button className={`${styles.navItem} ${favoritesOnly ? styles.navActive : ''}`} type="button" aria-pressed={favoritesOnly} onClick={() => { setFavoritesOnly(value => !value); setShowAll(true); document.getElementById('destaques')?.scrollIntoView({ behavior: 'smooth', block: 'start' }) }}><Heart aria-hidden="true" /><span>Favoritos</span></button>
-        <a className={styles.navItem} href="#destaques"><ShoppingCart aria-hidden="true" /><span>Carrinho</span></a>
-        <a className={styles.navItem} href="#lojas"><Menu aria-hidden="true" /><span>Mais</span></a>
+        <a className={styles.navItem} href="#destaques"><Package aria-hidden="true" /><span>Produtos</span></a>
+        <button className={`${styles.navItem} ${favoritesOnly ? styles.navActive : ""}`} type="button" aria-pressed={favoritesOnly} onClick={() => { setFavoritesOnly(value => !value); setShowAll(true); document.getElementById("destaques")?.scrollIntoView({ behavior: "smooth", block: "start" }) }}><Heart aria-hidden="true" /><span>Favoritos</span></button>
+        <a className={styles.navItem} href="#lojas"><Store aria-hidden="true" /><span>Lojas</span></a>
       </nav>
     </div>
   )
