@@ -1,4 +1,5 @@
 'use client'
+import Link from 'next/link'
 import { useState } from 'react'
 import { Package as PackageIcon } from 'lucide-react'
 import { useParams } from 'next/navigation'
@@ -87,7 +88,7 @@ export default function Pub() {
     </section>}
   </>
 
-  return <div style={{ '--ac': C.color }}><header className="hero"><h1>{C.icon} {b.name}</h1><p>{b.city} · {b.hours}</p><a className="btn" style={{ background: '#25d366' }} href={`https://wa.me/${b.whatsapp}`} aria-label="Contactar no WhatsApp">WhatsApp</a></header>
+  return <div style={{ '--ac': C.color }}><div className="wrap" style={{ paddingTop: 12, paddingBottom: 8 }}><Link href="/" style={{ display: 'inline-flex', alignItems: 'center', minHeight: 40, color: '#4c08d8', fontWeight: 700, textDecoration: 'none' }}>← Voltar ao UniMarket</Link></div><header className="hero"><h1>{C.icon} {b.name}</h1><p>{b.city} · {b.hours}</p><a className="btn" style={{ background: '#25d366' }} href={`https://wa.me/${b.whatsapp}`} aria-label="Contactar no WhatsApp">WhatsApp</a></header>
     <div className="wrap">{ok ? <div className="card" style={{ textAlign: 'center' }}><h2>{burger || ecommerce || Object.values(cart).some(quantity => quantity > 0) ? 'Pedido enviado!' : 'Marcação enviada!'}</h2><p>{ok}</p>{err && <p className="er" role="alert">{err}</p>}<a className="btn" style={{ background: '#25d366' }} href={`https://wa.me/${b.whatsapp}?text=${encodeURIComponent(`Olá! Sou ${f.customer}: ${ok}`)}`}>Falar no WhatsApp</a></div> : <>
       {!burger && !ecommerce && !!sv.length && <section className="card" aria-labelledby="service-catalog-heading"><h3 id="service-catalog-heading">Serviços disponíveis</h3><div style={{ display: 'grid', gap: 12 }}>{sv.map(service => <article key={service.id} className="catalog-service-card">{service.image_url && <img className="catalog-service-image" src={service.image_url} alt={`Foto de ${service.name}`} loading="lazy" />}<div className="catalog-service-details"><b>{service.name}</b><small>{money(service.price)}{service.duration ? ` · ${service.duration} min` : ''}</small>{service.description && <p>{service.description}</p>}</div></article>)}</div></section>}
       <div className="card"><h3>{burger ? 'Cardápio' : 'Produtos disponíveis'}</h3>      {(burger ? sv : products).length ? (burger ? sv : products).map(product => {
