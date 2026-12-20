@@ -1,7 +1,7 @@
 import PublicMarketplace from '../../components/marketplace-browser'
 
 export const metadata = {
-  title: 'Marketplace — UniBook',
+  title: 'Marketplace — UniMarket',
   description: 'Explora serviços e produtos de negócios locais sem criar conta.',
 }
 
